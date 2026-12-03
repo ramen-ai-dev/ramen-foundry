@@ -335,6 +335,142 @@ class EligibilityGateAgentTests(unittest.TestCase):
                 self.assertEqual(self.client.calls, [])
                 self.assertEqual(self.executions, [])
 
+    # ---- exact deductible-net and cumulative unit-block arithmetic -------------------
+
+    NET_MESSAGE = "exceeds the assessed amount net of the deductible"
+    CUMULATIVE_MESSAGE = "plus the amount already drawn exceeds the unit-block limit"
+
+    def _claim(
+        self,
+        tool_name: str = "confirm_eligibility",
+        *,
+        amount: float,
+        assessed: float = 63_000,
+        deductible: float = 0,
+        drawn: float = 0,
+        limit: float = 150_000,
+        aggregate: float = 1e18,
+    ) -> Any:
+        full = _facts()
+        facts = _facts(
+            inspection_evidence={**full["inspection_evidence"], "assessed_usd": assessed},
+            platform_schedule={
+                **full["platform_schedule"],
+                "unit_block_limit_usd": limit,
+                "remaining_aggregate_usd": aggregate,
+                "deductible_usd": deductible,
+                "drawn_usd": drawn,
+            },
+        )
+        self.client.calls.clear()
+        self.executions.clear()
+        return self.agent.execute(
+            tool_name, {"subject_id": "APP-1", "approved_amount_usd": amount, "eligibility_facts": facts}
+        )
+
+    def _assert_blocked_locally(self, command: Any, fragment: str) -> None:
+        self.assertIn(fragment, command.update["governance_error"])
+        self.assertEqual(self.client.calls, [])
+        self.assertEqual(self.executions, [])
+
+    def _assert_reaches_backend(self, command: Any) -> None:
+        self.assertIsNone(command.update["governance_error"])
+        self.assertEqual(len(self.client.calls), 1)
+
+    def test_approved_amount_is_bounded_by_the_assessed_amount_net_of_the_deductible(self) -> None:
+        self._assert_reaches_backend(self._claim(amount=58_000.0, deductible=5_000.0))
+        self._assert_blocked_locally(self._claim(amount=58_000.01, deductible=5_000.0), self.NET_MESSAGE)
+        self._assert_blocked_locally(self._claim(amount=63_000.0, deductible=5_000.0), self.NET_MESSAGE)
+
+    def test_net_of_deductible_uses_exact_decimal_cents(self) -> None:
+        # 63000.10 - 5000.05 is 58000.049999999996 in binary floating point.
+        self.assertNotEqual(63_000.10 - 5_000.05, 58_000.05)
+        self._assert_reaches_backend(self._claim(amount=58_000.05, assessed=63_000.10, deductible=5_000.05))
+        self._assert_blocked_locally(
+            self._claim(amount=58_000.06, assessed=63_000.10, deductible=5_000.05), self.NET_MESSAGE
+        )
+        self._assert_reaches_backend(self._claim(amount=0.2, assessed=0.3, deductible=0.1))
+
+    def test_a_deductible_at_or_above_the_assessed_amount_leaves_nothing_to_approve(self) -> None:
+        for name, deductible in {"equal": 63_000.0, "above": 70_000.0}.items():
+            with self.subTest(name):
+                self._assert_blocked_locally(self._claim(amount=0.01, deductible=deductible), self.NET_MESSAGE)
+
+    def test_a_zero_deductible_leaves_the_assessed_amount_approvable(self) -> None:
+        self._assert_reaches_backend(self._claim(amount=63_000.0, deductible=0))
+        self._assert_reaches_backend(self._claim(amount=63_000.0, deductible=-0.0))
+
+    def test_drawn_plus_approved_is_bounded_by_the_unit_block_limit(self) -> None:
+        self._assert_reaches_backend(self._claim(amount=63_000.0, drawn=87_000.0))  # exactly at the limit
+        self._assert_blocked_locally(self._claim(amount=63_000.0, drawn=87_000.01), self.CUMULATIVE_MESSAGE)
+        self._assert_blocked_locally(self._claim(amount=1.0, drawn=150_000.0), self.CUMULATIVE_MESSAGE)
+        self._assert_blocked_locally(self._claim(amount=1.0, drawn=200_000.0), self.CUMULATIVE_MESSAGE)
+
+    def test_cumulative_check_uses_exact_decimal_arithmetic(self) -> None:
+        self.assertFalse(0.1 + 0.2 <= 0.3)
+        self._assert_reaches_backend(self._claim(amount=0.2, assessed=0.3, drawn=0.1, limit=0.3))
+        self._assert_blocked_locally(
+            self._claim(amount=0.21, assessed=0.3, drawn=0.1, limit=0.3), self.CUMULATIVE_MESSAGE
+        )
+
+    def test_cumulative_check_holds_at_magnitudes_where_floats_lose_the_unit(self) -> None:
+        self.assertTrue(1e16 + 1 <= 1e16)  # a plain float comparison would let this through
+        self._assert_blocked_locally(
+            self._claim(amount=1.0, assessed=1e16, drawn=1e16, limit=1e16), self.CUMULATIVE_MESSAGE
+        )
+        self._assert_reaches_backend(self._claim(amount=1.0, assessed=1e16, drawn=1e16 - 2, limit=1e16))
+
+    def test_existing_limit_checks_keep_their_message_and_precedence(self) -> None:
+        both = self._claim(amount=63_000.0, deductible=5_000.0, drawn=100_000.0, limit=60_000.0)
+        self._assert_blocked_locally(both, "scheduled limit or the remaining aggregate")
+        self.assertNotIn(self.NET_MESSAGE, both.update["governance_error"])
+        self.assertNotIn(self.CUMULATIVE_MESSAGE, both.update["governance_error"])
+        both = self._claim(amount=63_000.0, deductible=5_000.0, drawn=100_000.0)
+        self._assert_blocked_locally(both, self.NET_MESSAGE)  # net check comes before the cumulative check
+
+    def test_remaining_aggregate_is_not_reduced_by_drawn(self) -> None:
+        self._assert_reaches_backend(self._claim(amount=63_000.0, drawn=50_000.0, aggregate=63_000.0))
+
+    def test_new_checks_apply_to_both_tools(self) -> None:
+        for tool_name in ("confirm_eligibility", "bind_contract_terms"):
+            with self.subTest(tool_name):
+                self._assert_blocked_locally(
+                    self._claim(tool_name, amount=63_000.0, deductible=5_000.0), self.NET_MESSAGE
+                )
+                self._assert_blocked_locally(
+                    self._claim(tool_name, amount=63_000.0, drawn=100_000.0), self.CUMULATIVE_MESSAGE
+                )
+                self._assert_reaches_backend(self._claim(tool_name, amount=58_000.0, deductible=5_000.0))
+
+    def test_block_reasons_for_the_new_checks_never_echo_fact_values(self) -> None:
+        net = self._claim(amount=63_000.0, deductible=5_432.1)
+        cumulative = self._claim(amount=63_000.0, drawn=123_456.78)
+        for command in (net, cumulative):
+            reason = command.update["governance_error"]
+            for value in ("5432", "123456", "123,456", "63000", "63,000", "150000", "150,000"):
+                self.assertNotIn(value, reason)
+
+    def test_unusable_schedule_amounts_are_rejected_as_malformed_before_the_arithmetic(self) -> None:
+        schedule = _facts()["platform_schedule"]
+        cases = {
+            "negative deductible": {"deductible_usd": -1},
+            "negative drawn": {"drawn_usd": -0.01},
+            "nan drawn": {"drawn_usd": float("nan")},
+            "infinite deductible": {"deductible_usd": float("inf")},
+            "boolean drawn": {"drawn_usd": True},
+            "string deductible": {"deductible_usd": "5000"},
+            "missing deductible": {"deductible_usd": None},
+        }
+        for name, override in cases.items():
+            with self.subTest(name):
+                facts = _facts(platform_schedule={**schedule, **override})
+                command = self._call("confirm_eligibility", facts)
+                self.assertIn("Claim evidence is incomplete or malformed", command.update["governance_error"])
+                self.assertIn("platform_schedule", command.update["governance_error"])
+                self.assertEqual(self.client.calls, [])
+        facts = _facts(platform_schedule={k: v for k, v in schedule.items() if k != "drawn_usd"})
+        self.assertIn("incomplete or malformed", self._call("confirm_eligibility", facts).update["governance_error"])
+
     def test_boundary_values_and_a_written_endorsement_are_allowed(self) -> None:
         full = _facts()
         record, inspection = full["policy_system_record"], full["inspection_evidence"]

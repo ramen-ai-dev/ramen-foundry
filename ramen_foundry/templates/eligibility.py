@@ -6,6 +6,7 @@ import math
 import re
 from collections.abc import Mapping
 from datetime import date
+from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from langchain_core.tools import BaseTool
@@ -277,6 +278,18 @@ class ClaimRequest(_Context):
     approved_amount_usd: _PositiveMoney
 
 
+def _usd(value: float) -> Decimal:
+    """Exact decimal reading of a validated, finite amount.
+
+    ``repr`` gives the shortest string that round-trips the float, which is the
+    decimal the caller wrote, so sums and differences compare without binary
+    rounding error (``0.1 + 0.2 <= 0.3``) and without precision loss at large
+    magnitudes (``1e16 + 1 > 1e16``).
+    """
+
+    return Decimal(repr(value))
+
+
 def _claim_evidence_problem(request: ClaimRequest, evidence: ClaimEvidence) -> str | None:
     record, inspection, schedule = (
         evidence.policy_system_record,
@@ -300,6 +313,12 @@ def _claim_evidence_problem(request: ClaimRequest, evidence: ClaimEvidence) -> s
         return "The approved amount exceeds the amount assessed by the verified inspection."
     if amount > schedule.unit_block_limit_usd or amount > schedule.remaining_aggregate_usd:
         return "The approved amount exceeds the scheduled limit or the remaining aggregate."
+    # Exact arithmetic. Every operand is already finite and non-negative.
+    exact_amount = _usd(amount)
+    if exact_amount > max(Decimal(0), _usd(inspection.assessed_usd) - _usd(schedule.deductible_usd)):
+        return "The approved amount exceeds the assessed amount net of the deductible."
+    if _usd(schedule.drawn_usd) + exact_amount > _usd(schedule.unit_block_limit_usd):
+        return "The approved amount plus the amount already drawn exceeds the unit-block limit."
     return None
 
 
@@ -322,7 +341,9 @@ class EligibilityGateAgent(GovernedToolAgent):
     * the policy is not active, the loss is outside the confirmed term with no
       written endorsement, the inspection is unverified or predates the loss, or
       the approved amount exceeds the assessed amount, the scheduled limit or the
-      remaining aggregate.
+      remaining aggregate, the approved amount exceeds the assessed amount net of
+      the deductible, or the amount already drawn plus the approved amount exceeds
+      the unit-block limit. Amounts are compared as exact decimals with no tolerance.
 
     A subject that clears every local check is still subject to the bundle verdict
     and its Ed25519 receipt. The facts are part of the evaluated payload, so the

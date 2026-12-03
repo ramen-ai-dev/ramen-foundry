@@ -73,6 +73,12 @@ def test_local_fail_closed_cases_never_reach_the_backend(harness: Any, live_clie
             {k: v for k, v in full.items() if k != "inspection_evidence"}), "Claim evidence is incomplete"),
         ("LOCAL: approved amount above the assessed amount", payloads.claim(amount=63_000.01),
          "exceeds the amount assessed"),
+        ("LOCAL: approved amount above the assessed amount net of the deductible", payloads.claim(
+            payloads.eligibility_facts(platform_schedule={**full["platform_schedule"], "deductible_usd": 5_000})),
+         "net of the deductible"),
+        ("LOCAL: drawn plus approved above the unit-block limit", payloads.claim(
+            payloads.eligibility_facts(platform_schedule={**full["platform_schedule"], "drawn_usd": 100_000})),
+         "already drawn exceeds the unit-block limit"),
     ]
     for scenario, args, fragment in cases:
         _run(harness, live_client, scenario, "LOCAL", "confirm_eligibility", args, local_fragment=fragment)
