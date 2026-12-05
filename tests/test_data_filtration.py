@@ -1,5 +1,7 @@
 """Isolated tests for ramen-ai dataset filtration."""
 
+from collections.abc import Callable
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -7,6 +9,7 @@ import pytest
 pd = pytest.importorskip("pandas")
 
 from ramen_ai import RamenClient
+from tests.receipt_fixtures import sign_receipt, signed_data
 from ramen_foundry.data import (
     FiltrationError,
     FiltrationMode,
@@ -25,32 +28,42 @@ def _dataset() -> pd.DataFrame:
     )
 
 
-def _mock_client() -> Mock:
+def _verdict(
+    input_text: str, *, allowed: bool, steering: str | None = None, policy_ids: Any = ("policy-1",), **overrides: Any
+) -> dict[str, Any]:
+    """A response whose receipt is genuinely signed for ``input_text`` and this verdict."""
+    response: dict[str, Any] = {
+        "allowed": allowed,
+        "steering": steering,
+        "receipt_verified": True,
+        "policy_ids": list(policy_ids),
+        "data": signed_data(input_text, allowed=allowed),
+    }
+    response.update(overrides)
+    return response
+
+
+def _signed_client(
+    decide: Callable[[str], bool] = lambda text: True,
+    *,
+    steering: str = "Replace email and risk_score before ingestion.",
+    policy_ids: Any = ("policy-1",),
+    **overrides: Any,
+) -> Mock:
     client = Mock(spec=RamenClient)
-    client.evaluate_compliance.side_effect = [
-        {
-            "allowed": True,
-            "steering": None,
-            "receipt_verified": True,
-            "policy_ids": ["policy-1"],
-            "data": {},
-        },
-        {
-            "allowed": False,
-            "steering": "Replace email and risk_score before ingestion.",
-            "receipt_verified": True,
-            "policy_ids": ["policy-1"],
-            "data": {},
-        },
-        {
-            "allowed": True,
-            "steering": None,
-            "receipt_verified": True,
-            "policy_ids": ["policy-1"],
-            "data": {},
-        },
-    ]
+
+    def respond(*, input_text: str, **_: Any) -> dict[str, Any]:
+        allowed = decide(input_text)
+        return _verdict(
+            input_text, allowed=allowed, steering=None if allowed else steering, policy_ids=policy_ids, **overrides
+        )
+
+    client.evaluate_compliance.side_effect = respond
     return client
+
+
+def _mock_client() -> Mock:
+    return _signed_client(lambda text: "attacker" not in text)
 
 
 def test_strict_exclusion_removes_blocked_rows() -> None:
@@ -195,13 +208,7 @@ def test_csv_write_failure_preserves_existing_destination(
     pd.DataFrame([{"content": "safe"}]).to_csv(source_path, index=False)
     destination_path.write_text("existing-output\n", encoding="utf-8")
 
-    client = Mock(spec=RamenClient)
-    client.evaluate_compliance.return_value = {
-        "allowed": True,
-        "steering": None,
-        "receipt_verified": True,
-        "policy_ids": ["policy-1"],
-    }
+    client = _signed_client()
 
     def fail_to_csv(*args, **kwargs) -> None:
         raise OSError("disk full")
@@ -222,13 +229,7 @@ def test_csv_write_failure_preserves_existing_destination(
 
 
 def test_healing_callback_can_mutate_nested_copy() -> None:
-    client = Mock(spec=RamenClient)
-    client.evaluate_compliance.return_value = {
-        "allowed": False,
-        "steering": "Redact metadata before ingestion.",
-        "receipt_verified": True,
-        "policy_ids": ["policy-1"],
-    }
+    client = _signed_client(lambda text: False, steering="Redact metadata before ingestion.")
     source = pd.DataFrame(
         [{"record_id": "blocked", "metadata": {"secret": "value"}}]
     )
@@ -252,13 +253,7 @@ def test_healing_callback_can_mutate_nested_copy() -> None:
 
 
 def test_healing_callback_rejects_non_json_output() -> None:
-    client = Mock(spec=RamenClient)
-    client.evaluate_compliance.return_value = {
-        "allowed": False,
-        "steering": "Replace content before ingestion.",
-        "receipt_verified": True,
-        "policy_ids": ["policy-1"],
-    }
+    client = _signed_client(lambda text: False, steering="Replace content before ingestion.")
 
     def heal(row: dict, steering: str) -> dict:
         return {**row, "content": {"not-json"}}
@@ -274,13 +269,7 @@ def test_healing_callback_rejects_non_json_output() -> None:
 
 
 def test_requests_keep_the_ramen_data_filter_integration_tag() -> None:
-    client = Mock(spec=RamenClient)
-    client.evaluate_compliance.return_value = {
-        "allowed": True,
-        "steering": None,
-        "receipt_verified": True,
-        "policy_ids": ["1006492f-db62-4f46-8775-48b966c5c956"],
-    }
+    client = _signed_client(policy_ids=["1006492f-db62-4f46-8775-48b966c5c956"])
     filter_dataframe(
         _dataset(),
         mode=FiltrationMode.STRICT_EXCLUSION,
@@ -290,3 +279,177 @@ def test_requests_keep_the_ramen_data_filter_integration_tag() -> None:
     contexts = [call.kwargs["context"] for call in client.evaluate_compliance.call_args_list]
     assert len(contexts) == 3
     assert all(context["integration"] == "ramen-data-filter" for context in contexts)
+
+
+# --- signed receipt verification (require_verified_receipt, default on) -----------------------
+
+
+def _one_row() -> Any:
+    return pd.DataFrame([{"record_id": "row-1", "note": "SENSITIVE-ROW-VALUE"}])
+
+
+def _client_returning(build: Callable[[str], dict[str, Any]]) -> Mock:
+    client = Mock(spec=RamenClient)
+    client.evaluate_compliance.side_effect = lambda *, input_text, **_: build(input_text)
+    return client
+
+
+def _run(client: Any, **kwargs: Any) -> Any:
+    return filter_dataframe(_one_row(), mode="strict_exclusion", policy_ids=["policy-1"], client=client, **kwargs)
+
+
+def test_an_unverified_allow_cannot_survive_strict_exclusion() -> None:
+    client = _client_returning(
+        lambda text: _verdict(text, allowed=True, receipt_verified=False, receipt_reason="receipt signature does not verify")
+    )
+    with pytest.raises(FiltrationError) as caught:
+        _run(client)
+    message = str(caught.value)
+    assert message.startswith("ramen-ai receipt was not verified for row position 0: ")
+    assert "receipt signature does not verify" in message and "SENSITIVE-ROW-VALUE" not in message
+
+
+def test_an_unverified_block_also_fails_closed() -> None:
+    client = _client_returning(lambda text: _verdict(text, allowed=False, steering="no", receipt_verified=False))
+    with pytest.raises(FiltrationError, match="the client did not verify the receipt"):
+        _run(client)
+
+
+def test_a_client_flag_without_a_receipt_is_not_enough() -> None:
+    client = _client_returning(
+        lambda text: {"allowed": True, "steering": None, "receipt_verified": True, "policy_ids": ["policy-1"], "data": {}}
+    )
+    with pytest.raises(FiltrationError, match="no Schema V5 receipt was returned"):
+        _run(client)
+
+
+def test_a_replayed_block_receipt_cannot_release_a_row() -> None:
+    def replay(text: str) -> dict[str, Any]:
+        response = _verdict(text, allowed=True)
+        response["data"] = signed_data(text, allowed=False)  # a genuine receipt, but for a BLOCK
+        return response
+
+    with pytest.raises(FiltrationError, match="signed verdict is 0, not 1"):
+        _run(_client_returning(replay))
+
+
+def test_an_allow_receipt_cannot_turn_a_block_into_a_kept_row() -> None:
+    def tampered(text: str) -> dict[str, Any]:
+        response = _verdict(text, allowed=False, steering="blocked")
+        response["data"] = signed_data(text, allowed=True)
+        return response
+
+    with pytest.raises(FiltrationError, match="signed verdict is 1, not 0"):
+        _run(_client_returning(tampered))
+
+
+def test_a_receipt_for_another_row_is_rejected() -> None:
+    other = _client_returning(lambda text: _verdict(text, allowed=True, data=signed_data("some other row", allowed=True)))
+    with pytest.raises(FiltrationError, match="payload_hash does not match"):
+        _run(other)
+
+
+def test_a_receipt_signed_with_an_unknown_key_is_rejected_until_the_keys_are_supplied() -> None:
+    from tests.receipt_fixtures import TEST_PUBLIC_KEYS
+
+    def build(text: str) -> dict[str, Any]:
+        return _verdict(text, allowed=True, data=signed_data(text, allowed=True, kid="custom-kid"))
+
+    with pytest.raises(FiltrationError, match="unknown key"):
+        _run(_client_returning(build))
+    result = _run(_client_returning(build), public_keys={"custom-kid": TEST_PUBLIC_KEYS["ramen_pk_v1"]})
+    assert result.dataframe["record_id"].tolist() == ["row-1"]
+
+
+def test_a_receipt_failure_stops_before_any_output_or_healing() -> None:
+    frame = pd.DataFrame([{"record_id": f"r{i}", "note": f"n{i}"} for i in range(3)])
+
+    def build(text: str) -> dict[str, Any]:
+        if '"r1"' in text:
+            return _verdict(text, allowed=False, steering="fix", receipt_verified=False)
+        return _verdict(text, allowed=False, steering="fix")
+
+    healing = Mock(side_effect=lambda row, steering: {**row, "note": "healed"})
+    with pytest.raises(FiltrationError, match="row position 1"):
+        filter_dataframe(
+            frame, mode="semantic_imputation", policy_ids=["policy-1"], healing_callback=healing,
+            client=_client_returning(build),
+        )
+    healing.assert_not_called()
+
+
+def test_an_unverified_receipt_never_writes_the_csv(tmp_path: Any) -> None:
+    source, destination = tmp_path / "in.csv", tmp_path / "out.csv"
+    pd.DataFrame([{"content": "safe"}]).to_csv(source, index=False)
+    destination.write_text("existing-output\n", encoding="utf-8")
+    client = _client_returning(lambda text: _verdict(text, allowed=True, receipt_verified=False))
+    with pytest.raises(FiltrationError, match="receipt was not verified"):
+        filter_csv(source, destination, mode="strict_exclusion", policy_ids=["policy-1"], client=client)
+    assert destination.read_text(encoding="utf-8") == "existing-output\n"
+
+
+def test_the_opt_out_restores_record_only_behaviour() -> None:
+    client = _client_returning(lambda text: _verdict(text, allowed=True, receipt_verified=False, data={}))
+    result = _run(client, require_verified_receipt=False)
+    assert result.dataframe["record_id"].tolist() == ["row-1"]
+    assert result.audit_log["receipt_verified"].tolist() == [False]
+
+
+@pytest.mark.parametrize("value", ["yes", 1, None])
+def test_require_verified_receipt_must_be_a_boolean(value: Any) -> None:
+    with pytest.raises(TypeError, match="require_verified_receipt"):
+        _run(_signed_client(), require_verified_receipt=value)
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_the_owned_keyed_client_is_built_with_the_flag(monkeypatch: pytest.MonkeyPatch, flag: bool) -> None:
+    created: list[dict[str, Any]] = []
+
+    class FakeKeyedClient:
+        def __init__(self, **kwargs: Any) -> None:
+            created.append(kwargs)
+
+        def evaluate_compliance(self, *, input_text: str, **_: Any) -> dict[str, Any]:
+            return _verdict(input_text, allowed=True)
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr("ramen_foundry.data.filtration.RamenClient", FakeKeyedClient)
+    from tests.receipt_fixtures import TEST_PUBLIC_KEYS
+
+    keys = dict(TEST_PUBLIC_KEYS)
+    filter_dataframe(
+        _one_row(), mode="strict_exclusion", policy_ids=["policy-1"], api_key="test-key-0001",
+        require_verified_receipt=flag, public_keys=keys,
+    )
+    assert created[0]["require_verified_receipt"] is flag and created[0]["public_keys"] == keys
+
+
+def test_the_keyed_default_requires_verified_receipts(monkeypatch: pytest.MonkeyPatch) -> None:
+    created: list[dict[str, Any]] = []
+
+    class FakeKeyedClient:
+        def __init__(self, **kwargs: Any) -> None:
+            created.append(kwargs)
+
+        def evaluate_compliance(self, *, input_text: str, **_: Any) -> dict[str, Any]:
+            return _verdict(input_text, allowed=True)
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr("ramen_foundry.data.filtration.RamenClient", FakeKeyedClient)
+    filter_dataframe(_one_row(), mode="strict_exclusion", policy_ids=["policy-1"], api_key="test-key-0001")
+    assert created[0]["require_verified_receipt"] is True
+
+
+def test_the_failure_message_removes_credentials() -> None:
+    client = _client_returning(
+        lambda text: _verdict(
+            text, allowed=True, receipt_verified=False, receipt_reason="bad receipt for key test-key-0001 Bearer abc.def-123"
+        )
+    )
+    with pytest.raises(FiltrationError) as caught:
+        _run(client, api_key="test-key-0001")
+    assert "test-key-0001" not in str(caught.value) and "abc.def-123" not in str(caught.value)

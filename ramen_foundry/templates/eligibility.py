@@ -21,8 +21,10 @@ from pydantic import (
 from ramen_ai import RamenClient
 
 from ramen_foundry.core import ToolInvocation
+from ramen_foundry.core.block_store import BlockStore
 
 from ._base import GovernedToolAgent
+from ._money import exact_usd as _usd
 
 ELIGIBILITY_GATE_BUNDLE_ID = "ramen__contractual_eligibility_invariance"
 ELIGIBILITY_GATE_TOOL_NAMES = frozenset({"confirm_eligibility", "bind_contract_terms"})
@@ -278,18 +280,6 @@ class ClaimRequest(_Context):
     approved_amount_usd: _PositiveMoney
 
 
-def _usd(value: float) -> Decimal:
-    """Exact decimal reading of a validated, finite amount.
-
-    ``repr`` gives the shortest string that round-trips the float, which is the
-    decimal the caller wrote, so sums and differences compare without binary
-    rounding error (``0.1 + 0.2 <= 0.3``) and without precision loss at large
-    magnitudes (``1e16 + 1 > 1e16``).
-    """
-
-    return Decimal(repr(value))
-
-
 def _claim_evidence_problem(request: ClaimRequest, evidence: ClaimEvidence) -> str | None:
     record, inspection, schedule = (
         evidence.policy_system_record,
@@ -365,6 +355,8 @@ class EligibilityGateAgent(GovernedToolAgent):
         facts_key: str = DEFAULT_FACTS_KEY,
         provider_key: str | None = None,
         provider_name: str | None = None,
+        block_store: BlockStore | None = None,
+        block_store_arguments: bool = True,
     ) -> None:
         if not isinstance(exclusion_rules, ExclusionRuleSet):
             raise TypeError("exclusion_rules must be an ExclusionRuleSet")
@@ -377,6 +369,8 @@ class EligibilityGateAgent(GovernedToolAgent):
             tools=tools,
             provider_key=provider_key,
             provider_name=provider_name,
+            block_store=block_store,
+            block_store_arguments=block_store_arguments,
         )
 
     @property

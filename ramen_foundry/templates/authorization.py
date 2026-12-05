@@ -17,9 +17,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ramen_ai import RamenClient
 
 from ramen_foundry.core import ToolInvocation
+from ramen_foundry.core.block_store import BlockStore
 from ramen_foundry.core.evidence import EvidenceVerifier, claims_equal
 
 from ._base import GovernedToolAgent
+from ._money import exact_usd as _usd
 
 AUTHORIZATION_GATE_BUNDLE_ID = "ramen__financial_authorization_invariance"
 AUTHORIZATION_GATE_TOOL_NAMES = frozenset({"approve_expenditure", "release_payment"})
@@ -89,6 +91,12 @@ class AuthorizationEvidence(_Context):
     """The complete evidence contract of ``approve_expenditure`` and ``release_payment``.
 
     Extra keys are allowed and are evaluated unchanged.
+
+    ``invoice_total_usd`` and ``tranche_count`` are optional and describe a payment that is one
+    tranche of a larger invoice. Leave them out and nothing changes. When they are present the gate
+    judges the whole invoice, so splitting one invoice into smaller payments cannot slip under a
+    per-order limit, the ERP balance or the dual-approval threshold. Take them from the ERP or ledger
+    system of record: values the requesting agent writes itself only help if the host checks them.
     """
 
     request_id: _NonBlank
@@ -103,6 +111,8 @@ class AuthorizationEvidence(_Context):
     erp_clearance: ErpClearance
     vendor_exposure: VendorExposure
     approvals: list[ApprovalEvidence] = Field(default_factory=list)
+    invoice_total_usd: _PositiveMoney | None = None
+    tranche_count: Annotated[int, Field(ge=1)] | None = None
 
 
 def _same_dimension(requested: str, cleared: str) -> bool:
@@ -122,7 +132,12 @@ class AuthorizationGateAgent(GovernedToolAgent):
       ``spend_category`` (compared ignoring case and surrounding space);
     * ``amount_usd`` exceeds the platform per-order limit or the ERP clearance
       balance, or ``amount_usd`` plus the vendor exposure exceeds the platform
-      cumulative cap;
+      cumulative cap. Every comparison is exact decimal arithmetic with no tolerance;
+    * the request declares ``invoice_total_usd`` or ``tranche_count`` inconsistently (an invoice
+      total below the payment, several tranches without an invoice total, or one tranche whose
+      invoice total differs from the payment), or ``max(amount_usd, invoice_total_usd)`` exceeds
+      the per-order limit or the ERP clearance balance, or reaches the dual-approval threshold
+      without the required approvers. Approvals stay bound to ``amount_usd``;
     * any presented approval is not out of band, or is not bound to the same
       amount, payee and payee account as the payment;
     * ``amount_usd`` reaches the dual-approval threshold and fewer than the
@@ -158,6 +173,8 @@ class AuthorizationGateAgent(GovernedToolAgent):
         required_approvers: int | None = None,
         provider_key: str | None = None,
         provider_name: str | None = None,
+        block_store: BlockStore | None = None,
+        block_store_arguments: bool = True,
     ) -> None:
         if dual_control_threshold_usd is not None and (
             isinstance(dual_control_threshold_usd, bool)
@@ -187,6 +204,8 @@ class AuthorizationGateAgent(GovernedToolAgent):
             tools=tools,
             provider_key=provider_key,
             provider_name=provider_name,
+            block_store=block_store,
+            block_store_arguments=block_store_arguments,
         )
 
     def _preflight(self, invocation: ToolInvocation) -> str | None:
@@ -202,8 +221,25 @@ class AuthorizationGateAgent(GovernedToolAgent):
 
         amount = evidence.amount_usd
         limits, clearance, exposure = evidence.platform_limits, evidence.erp_clearance, evidence.vendor_exposure
+        exact_amount = _usd(amount)
 
-        if amount > limits.per_order_usd:
+        # Optional split-invoice declaration. Without it the basis is the payment itself.
+        invoice, tranches = evidence.invoice_total_usd, evidence.tranche_count
+        basis = exact_amount
+        if invoice is not None:
+            exact_invoice = _usd(invoice)
+            if exact_invoice < exact_amount:
+                return "The declared invoice total is below the payment amount."
+            if tranches == 1 and exact_invoice != exact_amount:
+                return "A single-tranche payment must equal its invoice total."
+            basis = exact_invoice
+        elif tranches is not None and tranches > 1:
+            return "A multi-tranche payment must declare its invoice total."
+        whole_invoice = basis > exact_amount
+
+        if basis > _usd(limits.per_order_usd):
+            if whole_invoice:
+                return "The invoice total exceeds the platform per-order limit; the payment may not be split to avoid it."
             return "Requested amount exceeds the platform per-order limit; reduce the amount or obtain a higher limit."
         if clearance.status.strip().upper() != "OPEN":
             return "The ERP budget clearance is not open; obtain an open clearance before committing funds."
@@ -219,9 +255,11 @@ class AuthorizationGateAgent(GovernedToolAgent):
                 "The ERP clearance does not match the request's cost center, fiscal period and spend "
                 "category; obtain a clearance for this spend."
             )
-        if amount > clearance.balance_usd:
+        if basis > _usd(clearance.balance_usd):
+            if whole_invoice:
+                return "The invoice total exceeds the remaining ERP clearance balance."
             return "Requested amount exceeds the remaining ERP clearance balance."
-        if exposure.open_pending_paid_usd + amount > limits.per_vendor_cumulative_usd:
+        if _usd(exposure.open_pending_paid_usd) + exact_amount > _usd(limits.per_vendor_cumulative_usd):
             return "Requested amount would push cumulative vendor exposure past the platform cap."
 
         if self._budget_verifier is not None:
@@ -255,7 +293,7 @@ class AuthorizationGateAgent(GovernedToolAgent):
         if self._local_threshold is not None:
             threshold = min(threshold, self._local_threshold)
         required = max(limits.required_approvers or DEFAULT_REQUIRED_APPROVERS, self._local_required or 0)
-        if amount >= threshold:
+        if basis >= _usd(threshold):
             if len(set(approver_ids)) != len(approver_ids):
                 return "Dual control requires distinct approvers; an approver is listed more than once."
             if evidence.requested_by in approver_ids:

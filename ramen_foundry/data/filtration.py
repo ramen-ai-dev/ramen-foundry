@@ -20,6 +20,7 @@ from typing import Any
 import pandas as pd
 from ramen_ai import RamenClient, TrialLimitError
 
+from ramen_foundry.core.receipts import VERDICT_ALLOW, VERDICT_BLOCK, signed_verdict_problem
 from ramen_foundry.trial import TrialComplianceClient, describe_trial_limit
 
 
@@ -77,6 +78,8 @@ def filter_dataframe(
     context: dict[str, str] | None = None,
     base_url: str = "https://api.ramenai.dev",
     timeout: float = 30.0,
+    require_verified_receipt: bool = True,
+    public_keys: Mapping[str, str] | None = None,
 ) -> FiltrationResult:
     """Evaluate and filter a DataFrame row by row.
 
@@ -90,6 +93,18 @@ def filter_dataframe(
     never returned or written. The message of the resulting ``FiltrationError``
     names the failing row position and the underlying cause (clipped, with
     credentials removed); the exception is also chained as ``__cause__``.
+
+    ``require_verified_receipt`` (default ``True``) fails closed on any verdict, allowed or
+    blocked, whose receipt is not verified evidence of that verdict for the exact row that was
+    evaluated. Two checks both have to pass: the client reports ``receipt_verified`` true, and
+    the signed bytes of the receipt are checked again here (Ed25519 signature under a pinned key,
+    ``payload_hash`` equal to the SHA-256 of the evaluated row, and a signed verdict equal to
+    the response's ``allowed``). A failure raises ``FiltrationError`` before any output exists, so
+    an unverified verdict can never keep a row in the curated DataFrame, release a row under
+    strict exclusion, or start a healing callback. The owned keyed client is also created with
+    ``require_verified_receipt``. ``public_keys`` overrides the pinned production keys (tests
+    only). Pass ``require_verified_receipt=False`` to keep the earlier record-only behaviour,
+    where the flag is copied into ``audit_log`` and nothing acts on it.
 
     ``trial=True`` uses the keyless public trial instead of an API key: it reads
     no environment credentials and sends none. The trial evaluates one bundle,
@@ -113,6 +128,8 @@ def filter_dataframe(
     if not selected_bundles and not selected_policies:
         raise ValueError("Provide at least one of 'bundle_ids' or 'policy_ids'.")
 
+    if not isinstance(require_verified_receipt, bool):
+        raise TypeError("require_verified_receipt must be True or False")
     allowed_columns = _validated_columns(dataframe, remediable_columns)
     if healing_callback is not None and not callable(healing_callback):
         raise TypeError("healing_callback must be callable or None")
@@ -149,6 +166,8 @@ def filter_dataframe(
             api_key=resolved_api_key,
             base_url=base_url,
             timeout=timeout,
+            require_verified_receipt=require_verified_receipt,
+            public_keys=public_keys,
         )
         active_client = owned_client
     using_trial = isinstance(active_client, TrialComplianceClient)
@@ -223,6 +242,13 @@ def filter_dataframe(
                     "ramen-ai policy_ids was not a list of non-empty strings "
                     f"for row position {position}"
                 )
+            if require_verified_receipt:
+                problem = _receipt_problem(response, receipt_verified, serialized_row, allowed, public_keys)
+                if problem is not None:
+                    raise FiltrationError(
+                        f"ramen-ai receipt was not verified for row position {position}: "
+                        f"{_clean_detail(problem, secrets)}"
+                    )
             remaining = _trial_remaining(response) if using_trial else None
             rows_left = total_rows - position - 1
             if remaining is not None and remaining < rows_left:
@@ -323,6 +349,34 @@ def _failure_detail(exc: BaseException, secrets: Sequence[str]) -> str:
     if len(text) > _DETAIL_LIMIT:
         text = text[: _DETAIL_LIMIT - 3] + "..."
     return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+
+
+def _receipt_problem(
+    response: Mapping[str, Any],
+    client_verified: bool,
+    evaluated_row: str,
+    allowed: bool,
+    public_keys: Mapping[str, str] | None,
+) -> str | None:
+    """Return why ``response`` is not verified evidence of its own verdict on ``evaluated_row``."""
+    if not client_verified:
+        reason = response.get("receipt_reason") or response.get("receipt_alert")
+        return reason if isinstance(reason, str) and reason.strip() else "the client did not verify the receipt"
+    try:
+        return signed_verdict_problem(
+            response, evaluated_row, VERDICT_ALLOW if allowed else VERDICT_BLOCK, public_keys
+        )
+    except Exception as exc:  # noqa: BLE001 - an unusable receipt is a failed check
+        return f"the receipt could not be checked ({type(exc).__name__})"
+
+
+def _clean_detail(text: str, secrets: Sequence[str]) -> str:
+    """Whitespace-collapsed, credential-free and clipped text for an error message."""
+    text = " ".join(text.split())
+    for secret in sorted(set(secrets), key=len, reverse=True):
+        text = text.replace(secret, "***")
+    text = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+", r"\1***", text)
+    return text if len(text) <= _DETAIL_LIMIT else text[: _DETAIL_LIMIT - 3] + "..."
 
 
 def _trial_remaining(response: Mapping[str, Any]) -> int | None:

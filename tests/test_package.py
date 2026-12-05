@@ -43,11 +43,44 @@ def test_the_data_module_does_not_import_langgraph() -> None:
         """
         import sys
         import ramen_foundry.data
-        loaded = [m for m in ("langgraph", "langchain_core", "ramen_foundry.core") if m in sys.modules]
+        loaded = [m for m in ("langgraph", "langchain_core", "ramen_foundry.core.langgraph_nodes", "ramen_foundry.templates") if m in sys.modules]
         assert not loaded, loaded
         """
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_the_block_store_modules_do_not_import_langgraph() -> None:
+    result = run_python(
+        """
+        import sys
+        import ramen_foundry.core.block_store
+        import ramen_foundry.core.sqlite_block_store
+        import ramen_foundry.core.block_capture
+        import ramen_foundry.core.scrub
+        import ramen_foundry.core.receipts
+        import ramen_foundry.core
+        from ramen_foundry.core import SqliteBlockStore, cloud_eligible  # lazy names resolve without the nodes
+        loaded = [
+            m for m in ("langgraph", "langchain_core", "ramen_foundry.core.langgraph_nodes", "ramen_foundry.templates")
+            if m in sys.modules
+        ]
+        assert not loaded, loaded
+        from ramen_foundry.core import RamenToolNode  # the nodes still load on request
+        assert "langgraph" in sys.modules and RamenToolNode.__name__ == "RamenToolNode"
+        """
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_core_package_lists_every_lazy_name() -> None:
+    from ramen_foundry import core
+
+    assert set(core.__all__) <= set(dir(core))
+    for name in core.__all__:
+        assert getattr(core, name) is not None, name
+    with pytest.raises(AttributeError, match="no attribute 'DoesNotExist'"):
+        core.DoesNotExist  # noqa: B018
 
 
 def test_the_data_module_explains_how_to_install_pandas() -> None:

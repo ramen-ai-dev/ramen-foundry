@@ -18,6 +18,8 @@ from ramen_ai import (
     RamenClient,
 )
 
+from .block_capture import BlockRecorder, bundle_label
+from .block_store import BlockStore
 from .receipts import VERDICT_BLOCK, extract_receipt, signed_allow_problem, signed_verdict_problem
 
 SHADOW_MODE_ENV = "RAMEN_SHADOW_MODE"
@@ -32,6 +34,7 @@ _DEFAULT_REASON = "Blocked by ramen-ai policy."
 _DEFAULT_STEERING = "Revise the tool call so that it satisfies the governing policy."
 
 shadow_logger = logging.getLogger("ramen_foundry.shadow")
+logger = logging.getLogger(__name__)
 
 
 def resolve_shadow_mode(
@@ -100,6 +103,14 @@ class RamenToolNode:
     ``command.update["messages"][-1].response_metadata["receipt_verified"]``. The
     metadata is empty when no evaluation took place (a local pre-check blocked the
     call, or the evaluation itself failed).
+
+    ``block_store`` (off by default) keeps each verified BLOCK as a deduplicated candidate for
+    offline review (see :mod:`ramen_foundry.core.block_store`). Only a BLOCK whose signed receipt
+    proves a BLOCK of this exact call is recorded. With no store nothing is imported, opened or
+    written. A store failure is logged with credentials removed and never changes a verdict.
+    ``block_store_arguments=False`` stores argument names but not their values. The store holds the
+    evaluated tool arguments (scrubbed of credentials only), which can include personal and
+    financial data; keep it on storage with matching access controls.
     """
 
     def __init__(
@@ -114,6 +125,8 @@ class RamenToolNode:
         provider_name: str | None = None,
         public_keys: Mapping[str, str] | None = None,
         shadow_mode: bool | None = None,
+        block_store: BlockStore | None = None,
+        block_store_arguments: bool = True,
     ) -> None:
         if not policy_ids and not bundle_ids:
             raise ValueError("provide at least one policy_id or bundle_id")
@@ -134,6 +147,20 @@ class RamenToolNode:
         self._bundle_ids = list(bundle_ids) if bundle_ids else None
         self._provider_key = provider_key
         self._provider_name = provider_name
+        self._blocks: BlockRecorder | None = None
+        if block_store is not None:
+            secrets = (provider_key, os.environ.get("RAMEN_API_KEY"), os.environ.get("OPENAI_API_KEY"))
+            self._blocks = BlockRecorder(
+                block_store,
+                bundle_label(self._bundle_ids, self._policy_ids),
+                secrets,
+                record_arguments=bool(block_store_arguments),
+            )
+
+    @property
+    def block_store(self) -> BlockStore | None:
+        """Return the opt-in block candidate store, or ``None``."""
+        return self._blocks.store if self._blocks is not None else None
 
     @property
     def shadow_mode(self) -> bool:
@@ -154,11 +181,14 @@ class RamenToolNode:
         if not verdict.get("allowed", False):
             if self._shadow_mode:
                 return self._shadow_dispatch(invocation, verdict)
-            return self._return_error(
+            problem = self._block_receipt_problem(invocation, verdict)
+            blocked = self._return_error(
                 invocation,
                 verdict.get("steering") or "Tool execution was blocked by ramen-ai policy.",
-                self._receipt_metadata(verdict, self._block_receipt_problem(invocation, verdict)),
+                self._receipt_metadata(verdict, problem),
             )
+            self._record_block(invocation, verdict, problem)
+            return blocked
         unverified = self._unverified_allow(invocation, verdict)
         if unverified:
             return self._return_error(
@@ -240,7 +270,38 @@ class RamenToolNode:
 
     def _shadow_dispatch(self, invocation: ToolInvocation, verdict: Mapping[str, Any]) -> Command:
         """Log a non-enforced BLOCK and execute the tool anyway (shadow mode only)."""
-        return self._dispatch(invocation, self._shadow_metadata(invocation, verdict))
+        metadata = self._shadow_metadata(invocation, verdict)
+        self._record_block(invocation, verdict, metadata["receipt_problem"])
+        return self._dispatch(invocation, metadata)
+
+    def _record_block(
+        self, invocation: ToolInvocation, verdict: Mapping[str, Any], receipt_problem: str | None
+    ) -> None:
+        """Keep a verified BLOCK in the opt-in store. Does nothing without a store; never raises."""
+        if self._blocks is None or receipt_problem is not None:
+            return
+        try:
+            steering = verdict.get("steering")
+            self._blocks.record_live(
+                tool_name=invocation.name,
+                input_text=self._payload(invocation),
+                verdict=verdict,
+                steering=steering if isinstance(steering, str) and steering.strip() else None,
+                receipt=extract_receipt(verdict),
+            )
+        except Exception:  # noqa: BLE001 - a store must never change a verdict
+            logger.warning("block store skipped an observation", exc_info=False)
+
+    def record_local_hold(
+        self, tool_name: str, arguments: Mapping[str, Any], code: str, detail: str
+    ) -> None:
+        """Keep a local pre-check hold (layer 1) in the opt-in store. Does nothing without a store; never raises."""
+        if self._blocks is None:
+            return
+        try:
+            self._blocks.record_local(tool_name=tool_name, arguments=arguments, code=code, detail=detail)
+        except Exception:  # noqa: BLE001
+            logger.warning("block store skipped a local hold", exc_info=False)
 
     def _shadow_metadata(
         self,

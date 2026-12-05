@@ -22,6 +22,7 @@ from langchain_core.tools import BaseTool
 from ramen_ai import RamenClient
 
 from ramen_foundry.core import ToolInvocation
+from ramen_foundry.core.block_store import BlockStore
 from ramen_foundry.core.evidence import EvidenceResult, claims_equal
 from ramen_foundry.core.receipts import VERDICT_ALLOW, signed_verdict_problem
 
@@ -219,6 +220,8 @@ class ProvenanceGateAgent(GovernedToolAgent):
         allow_trial_receipts: bool = False,
         provider_key: str | None = None,
         provider_name: str | None = None,
+        block_store: BlockStore | None = None,
+        block_store_arguments: bool = True,
     ) -> None:
         if (
             isinstance(min_evidence, bool)
@@ -244,6 +247,8 @@ class ProvenanceGateAgent(GovernedToolAgent):
             tools=tools,
             provider_key=provider_key,
             provider_name=provider_name,
+            block_store=block_store,
+            block_store_arguments=block_store_arguments,
         )
 
     @property

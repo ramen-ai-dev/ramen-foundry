@@ -199,6 +199,31 @@ A `CorrectionExemplar` records `exemplar_id` (UUID), `task_fingerprint` (SHA-256
 
 Exemplars store tool arguments verbatim, including any signatures or account identifiers. Keep store files on storage with access controls appropriate to that data.
 
+### Block candidate store (opt-in)
+
+A block candidate is one verified BLOCK verdict (layer 2) or one local pre-flight hold (layer 1), kept once with an occurrence count and merged by fingerprint and token similarity, so a reviewer sees each distinct block once instead of every repeat. It is off by default: with no store, nothing is imported, opened or written.
+
+```python
+from ramen_foundry import AuthorizationGateAgent, SqliteBlockStore
+
+store = SqliteBlockStore("blocks.db")            # 0o600 file in a 0o700 directory
+agent = AuthorizationGateAgent(client=client, tools=tools, block_store=store)
+...
+store.export_candidates("blocks.jsonl")          # JSONL, oldest first
+for batch in store.export_batches():             # ingestion batches: schema, source_id, candidates
+    ...                                          # hand each batch to your own uploader
+```
+
+`block_store=` is accepted by `RamenToolNode`, `GovernedToolAgent` and the authorization, eligibility and provenance gates. Only a BLOCK whose signed receipt proves a BLOCK of that exact call is recorded as layer 2, and a local pre-flight hold is recorded as layer 1 with the finding `LOCAL_PREFLIGHT`. A store failure is logged with credentials removed and never changes a verdict. `SqliteBlockStore` waits at most 250 ms (`busy_timeout`) for a lock held by another process, so contention cannot stall a live decision.
+
+- **Privacy.** A candidate keeps the tool arguments, scrubbed of credentials only. For finance and eligibility tools that includes payee accounts, amounts and personal facts. Keep the file on storage with matching access controls. `block_store_arguments=False` keeps the argument names (so the fingerprint is the same) and replaces every value with `[omitted]`.
+- **Export format.** One line per candidate, with the field names of the ramen ai `block-candidates` ingestion contract (schema `ramen-foundry.block-candidates/1`): `candidate_id`, `block_fingerprint`, `bundle_id`, `tool_name`, `layer`, `scrubbed_evaluated_text`, `steering_directive`, `statutory_anchors`, `finding`, `occurrence_count`, `first_seen_at`, `last_seen_at`, `normalizer_version`, `receipt_class` (`"production"`, `"trial"` or `null`) and `last_receipt_id`. `export_candidates(..., exclude_trial=True)` leaves trial rows out. `include_receipts=True` adds the signed receipt (`kid`, `signature`, `canonical_payload`) to layer 2 lines, and exists only for stores opened with `store_receipts=True`.
+- **Cloud batches.** `export_batches()` yields `{"schema", "source_id", "candidates"}` of at most 25 lines and 512 KiB, with the store's persistent `source_id` so a replayed export is not counted twice. It never includes trial rows and leaves out any line `cloud_problem(line)` says the backend would reject: a bundle id that is not one bundle (a node with several bundles, or only policies, records a joined label), a residual credential shape such as an `ASIA…` key id or a bare `ramen_ak_` key, or a candidate older than 30 days. `cloud_eligible(line)` is the boolean form. There is no uploader in this package. Copying a store file to another host copies its `source_id`; call `reset_source_id()` on the copy.
+- **Parity.** The scrubber, normaliser, shingles, fingerprint and candidate ids are pinned by the backend's golden vectors (`tests/golden/block-candidate-vectors.json`, 85 cases), so a candidate fingerprints the same here as on the server.
+- **Migration.** A store file made by ramen robotics (`user_version` 1) is upgraded in place on first open (`fingerprint` becomes `block_fingerprint`, `steering` becomes `steering_directive`, and `finding`, `receipt` and `source_id` are added). A release that reads only version 1 refuses the upgraded file.
+
+The modules (`ramen_foundry.core.block_store`, `sqlite_block_store`, `block_capture`, `scrub`) use only the standard library, and importing them does not import LangGraph.
+
 ### Cloud Memory Synchronization (ramen forge / MOM)
 
 `RemoteForgeMemoryStore` implements `BaseEpisodicMemoryStore` against a [ramen forge](https://forge.ramenai.dev) service, so a repair learned by one agent can be recalled by another before its first tool dispatch.
@@ -462,6 +487,10 @@ python examples/simulate_flagship_plunge.py --live-model --record recordings/liv
 
 Local fail-closed checks: evidence incomplete or malformed; amount above the per-order limit or the ERP balance; clearance not `OPEN`, or for a different cost center, fiscal period or spend category than the request; amount plus vendor exposure above the cumulative cap; any approval that is not out of band or not bound to this amount, payee and account; and, at or above the dual-approval threshold, fewer than the required distinct approvers, a repeated approver, or the requester among the approvers. The threshold and approver count **default to the platform's own values**. A `dual_control_threshold_usd` or `required_approvers` given to the constructor can only make the gate stricter. Pass `budget_verifier` and `approval_verifier` (any `EvidenceVerifier`, for example `Ed25519TokenVerifier`) to verify clearance and approval tokens locally.
 
+Every amount comparison is exact decimal arithmetic with no tolerance (`Decimal(repr(x))`), so `0.1 + 0.2 <= 0.3` passes and `1e16 + 1 > 1e16` blocks, where binary floats would get both wrong. Comparing two single amounts gives the same result as before; only sums, such as vendor exposure plus the payment, differ.
+
+**Split invoices (optional).** `invoice_total_usd` (positive) and `tranche_count` (integer from 1) describe a payment that is one tranche of a larger invoice. Leave both out and nothing changes. When present, the gate judges the whole invoice: the per-order limit, the ERP balance and the dual-approval threshold are checked against `max(amount_usd, invoice_total_usd)`, so cutting one invoice into smaller payments cannot slip under them. It also blocks an invoice total below the payment, several tranches with no invoice total, and a single tranche whose invoice total differs from the payment. Block messages are fixed text and never echo amounts. Approvals stay bound to `amount_usd`, and the vendor exposure check still adds `amount_usd` to the platform's figure. **Supply these two fields from your ERP or ledger system of record.** A value written by the requesting agent only helps if the host verifies it, because an agent that omits the fields is not checked against an invoice.
+
 ```python
 from os import environ
 from langchain_core.tools import tool
@@ -603,6 +632,8 @@ print(result.audit_log[["row_index", "verdict", "receipt_verified"]])
 
 Strict exclusion drops blocked rows. Semantic imputation hands each blocked row and its steering string to a callback you supply, and fails closed on any callback error. See [dataset filtration](docs/data-filtration.md) for the full API, BYOK configuration and bundle guidance, and the [just-in-time training pipeline guide](docs/data-jit-training-pipeline.md) for PyTorch and TensorFlow patterns.
 
+**Receipts are verified, and the default fails closed.** `require_verified_receipt=True` (the default) raises `FiltrationError` on any verdict, allowed or blocked, whose receipt is not verified evidence of that verdict for the exact row evaluated. Two checks must both pass: the client reports `receipt_verified`, and `filter_dataframe` checks the signed bytes again (Ed25519 signature under a pinned key, `payload_hash` equal to the SHA-256 of the evaluated row, signed verdict equal to `allowed`). A replayed BLOCK receipt cannot release a row, and an unverified verdict cannot keep a row in the curated DataFrame or start a healing callback. Nothing partial is returned or written. The owned keyed `RamenClient` is built with the same flag. Earlier releases only copied `receipt_verified` into `audit_log`; pass `require_verified_receipt=False` for that record-only behaviour. `public_keys` overrides the pinned production keys for tests.
+
 With no API key, pass `trial=True` to `filter_dataframe` or `filter_csv` to evaluate on the keyless public trial (one bundle, about 10 requests per day per network, one request per row). A `FiltrationError` message names the failing row and the underlying cause, with credentials removed; `__cause__` holds the original exception. Try it with `python examples/filter_dataset.py --trial`, which filters the bundled five-row sample.
 
 ## Operational agent API
@@ -739,6 +770,10 @@ from ramen_foundry import (
     AuthorizationEvidence,
     AuthorizationGateAgent,
     BaseEpisodicMemoryStore,
+    BlockObservation,
+    BlockRecorder,
+    BlockStore,
+    BlockStoreError,
     ClaimEvidence,
     ClaimRequest,
     CommercialLendingAgent,
@@ -773,6 +808,7 @@ from ramen_foundry import (
     RamenSteerNode,
     RamenToolNode,
     ReceiptEvidenceVerifier,
+    RecordResult,
     RemoteForgeMemoryStore,
     ResumeScreeningAgent,
     ResumeScreeningRequest,
@@ -780,10 +816,14 @@ from ramen_foundry import (
     SHIELD_CORE_IT_BUNDLE_ID,
     SQLiteMemoryStore,
     ScoutShieldAgent,
+    ScrubbingFilter,
+    SqliteBlockStore,
     ToolInvocation,
     TrialComplianceClient,
     VendorExposure,
     VerifiedReceipt,
+    cloud_eligible,
+    cloud_problem,
     manipulation_payload_problem,
 )
 ```

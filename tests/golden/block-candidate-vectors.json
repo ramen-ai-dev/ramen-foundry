@@ -1,0 +1,715 @@
+{
+ "provenance": {
+  "generator": "python reference: ramen_robotics.gate.block_store and scrub (ramen-robotics)",
+  "ramen_robotics_commit": "e871f73",
+  "block_store_py_sha256": "950558e09c6d9e879f3579a2427128275ea9c5a481e4806f3f8e6ec92d8c7202",
+  "scrub_py_sha256": "82a8ba3106b5111a10fc27560a0e9d5b8c586ff5cc9e20fe2d38017477f1b583",
+  "python": "3.13.1",
+  "contract": "Mirror this file verbatim in ramen foundry 0.3.0 Python tests. Inputs are ASCII-range or already canonical; see PRD section 6 for the documented non-ASCII limits."
+ },
+ "constants": {
+  "wire_schema": "ramen-foundry.block-candidates/1",
+  "legacy_local_schema": "ramen-robotics.block-candidates/1",
+  "candidate_id_namespace": "39b5abb8-7a62-58bf-b2f9-502e1ac3fbdf",
+  "normalizer_version": 1,
+  "default_similarity_threshold": 0.8,
+  "shingle_size": 3,
+  "max_shingle_tokens": 2048,
+  "stem_words": 12,
+  "default_max_text_bytes": 16384,
+  "truncated_marker": " [truncated]"
+ },
+ "scrub_for_storage": [
+  {
+   "input": "plain text with nothing secret 0.6 m/s",
+   "expected": "plain text with nothing secret 0.6 m/s"
+  },
+  {
+   "input": "Authorization: Bearer abcdefgh12345678 trailing",
+   "expected": "Authorization: [redacted] trailing"
+  },
+  {
+   "input": "header authorization=Basic dXNlcjpwYXNz end",
+   "expected": "header authorization=[redacted] end"
+  },
+  {
+   "input": "use sk-abcdefghijklmnopqrstuvwx to call",
+   "expected": "use [redacted] to call"
+  },
+  {
+   "input": "api_key=supersecretvalue and X-API-Key: another",
+   "expected": "api_key=[redacted] and X-API-Key: [redacted]"
+  },
+  {
+   "input": "AIzaBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB google key",
+   "expected": "[redacted] google key"
+  },
+  {
+   "input": "ghp_A1b2C3d4E5A1b2C3d4E5A1b2C3d4E5A1b2C3d4E5",
+   "expected": "[redacted]"
+  },
+  {
+   "input": "github_pat_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+   "expected": "[redacted]"
+  },
+  {
+   "input": "AKIAABCDEFGHIJKLMNOP",
+   "expected": "[redacted]"
+  },
+  {
+   "input": "xoxb-1234567890-abcdefghij",
+   "expected": "[redacted]"
+  },
+  {
+   "input": "pypi-AgEIcHlwaS5vcmcxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "expected": "[redacted]"
+  },
+  {
+   "input": "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0In0.c2lnbmF0dXJlMTIzNDU2",
+   "expected": "[redacted]"
+  },
+  {
+   "input": "v1.kid1.AbCdEfGh12345678.ZyXwVuTs98765432",
+   "expected": "[redacted]"
+  },
+  {
+   "input": "-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu\n-----END RSA PRIVATE KEY-----",
+   "expected": "[redacted]"
+  },
+  {
+   "input": "-----BEGIN PRIVATE KEY-----\nunterminated pem body without end marker",
+   "expected": "[redacted]"
+  },
+  {
+   "input": "token run ZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZz end",
+   "expected": "token run [redacted] end"
+  },
+  {
+   "input": "hex only ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12 stays",
+   "expected": "hex only ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12 stays"
+  },
+  {
+   "input": "short mixed abc_def-123 stays",
+   "expected": "short mixed abc_def-123 stays"
+  },
+  {
+   "input": "caf\u00e9 \u4e2d\u6587 plain non ascii text",
+   "expected": "caf\u00e9 \u4e2d\u6587 plain non ascii text"
+  },
+  {
+   "input": "{\"arguments\":{\"api_key\":\"abc\",\"x\":1},\"tool\":\"t\"}",
+   "expected": "{\"arguments\":{\"api_key\":\"[redacted]\",\"x\":1},\"tool\":\"t\"}"
+  },
+  {
+   "input": "{\"arguments\":{\"nested\":{\"Password\":\"hunter2\",\"ok\":true}},\"tool\":\"t\"}",
+   "expected": "{\"arguments\":{\"nested\":{\"Password\":\"[redacted]\",\"ok\":true}},\"tool\":\"t\"}"
+  },
+  {
+   "input": "{\"arguments\":{\"items\":[{\"cookie\":\"c1\"},{\"name\":\"n\"}],\"signature\":\"s\"},\"tool\":\"t\"}",
+   "expected": "{\"arguments\":{\"items\":[{\"cookie\":\"[redacted]\"},{\"name\":\"n\"}],\"signature\":\"[redacted]\"},\"tool\":\"t\"}"
+  },
+  {
+   "input": "{\"arguments\":{\"joint\":\"j1\",\"velocity\":1.0},\"tool\":\"move_arm\"}",
+   "expected": "{\"arguments\":{\"joint\":\"j1\",\"velocity\":1.0},\"tool\":\"move_arm\"}"
+  },
+  {
+   "input": "[{\"private_key\":\"k\"},{\"a\":1}]",
+   "expected": "[{\"private_key\":\"[redacted]\"},{\"a\":1}]"
+  },
+  {
+   "input": "{\"arguments\":{\"msg\":\"Bearer abcdefgh12345678 inside\"},\"tool\":\"t\"}",
+   "expected": "{\"arguments\":{\"msg\":\"[redacted] inside\"},\"tool\":\"t\"}"
+  },
+  {
+   "input": "[]",
+   "expected": "[]"
+  },
+  {
+   "input": "",
+   "expected": ""
+  }
+ ],
+ "normalize": [
+  {
+   "input": "Move ARM to 0.6 m/s",
+   "expected": "move arm to 0.6 m/s"
+  },
+  {
+   "input": "id 123e4567-e89b-12d3-a456-426614174000 end",
+   "expected": "id <uuid> end"
+  },
+  {
+   "input": "at 2026-12-04T15:43:31.123Z and 2026-12-04 15:43 later",
+   "expected": "at <ts> and <ts> later"
+  },
+  {
+   "input": "ts 2026-12-04T15:43:31+01:00 x",
+   "expected": "ts <ts> x"
+  },
+  {
+   "input": "hex deadbeefcafebabe1234 tail",
+   "expected": "hex <hex> tail"
+  },
+  {
+   "input": "digits 1234567 and 12345 and 0.6",
+   "expected": "digits <num> and 12345 and 0.6"
+  },
+  {
+   "input": "pick-and-place_tool/v2:alpha worker-7 abc-def",
+   "expected": "<id> <id> abc-def"
+  },
+  {
+   "input": "node ab12-cd34 and plain-words here",
+   "expected": "node <id> and plain-words here"
+  },
+  {
+   "input": "ros2:/arm_controller/joint_trajectory",
+   "expected": "ros2:/arm_controller/joint_trajectory"
+  },
+  {
+   "input": "mixed UPPER lower 9.81 1.2",
+   "expected": "mixed upper lower 9.81 1.2"
+  },
+  {
+   "input": "<already> <masked> tokens",
+   "expected": "<already> <masked> tokens"
+  },
+  {
+   "input": "",
+   "expected": ""
+  },
+  {
+   "input": "   spaces   and\ttabs\nnewlines  ",
+   "expected": "   spaces   and\ttabs\nnewlines  "
+  },
+  {
+   "input": "Reduce velocity below 0.5 m/s. Then retry the call.",
+   "expected": "reduce velocity below 0.5 m/s. then retry the call."
+  }
+ ],
+ "shingles": [
+  {
+   "normalized": "the quick brown fox",
+   "count": 2,
+   "packed_sha256": "167ee8b1fb5dcb3326f859d9354730c24a0f440282553e81dc2c51830976b1f6",
+   "hashes": [
+    "53b139655cf03cf0",
+    "5b1124a85ae725ee"
+   ]
+  },
+  {
+   "normalized": "a b",
+   "count": 1,
+   "packed_sha256": "229d40571c81888dc5003baa6656482e3c9f5b1bddcf7da0d902ef7bb1688b54",
+   "hashes": [
+    "bb37dea5c027f928"
+   ]
+  },
+  {
+   "normalized": "one",
+   "count": 1,
+   "packed_sha256": "0daf2be2bd6913f5be364ed2d9e407d438644d952bf4b6204f03907b1499296b",
+   "hashes": [
+    "34f2ddaa8b7615c9"
+   ]
+  },
+  {
+   "normalized": "",
+   "count": 0,
+   "packed_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "hashes": []
+  },
+  {
+   "normalized": "move arm joint j1 velocity 0.6 payload 2.5 limit exceeded stop now",
+   "count": 10,
+   "packed_sha256": "b5e9b50140108e2ebfbbbd4d2f334fea4822364cf2a48a04289ac550807845e1",
+   "hashes": [
+    "2200a8f793cfe5d2",
+    "3ac5c15afdbd1e76",
+    "425e90600b8ce7cf",
+    "4a0261c798dcd368",
+    "84255a383d7da7ce",
+    "95196b7d3eb2fac3",
+    "9d28f56c93cecf1d",
+    "bccf716c8d150841",
+    "f352c21761de351b",
+    "f3cf42429ddeb342"
+   ]
+  },
+  {
+   "normalized": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119 w120 w121 w122 w123 w124 w125 w126 w127 w128 w129 w130 w131 w132 w133 w134 w135 w136 w137 w138 w139 w140 w141 w142 w143 w144 w145 w146 w147 w148 w149 w150 w151 w152 w153 w154 w155 w156 w157 w158 w159 w160 w161 w162 w163 w164 w165 w166 w167 w168 w169 w170 w171 w172 w173 w174 w175 w176 w177 w178 w179 w180 w181 w182 w183 w184 w185 w186 w187 w188 w189 w190 w191 w192 w193 w194 w195 w196 w197 w198 w199 w200 w201 w202 w203 w204 w205 w206 w207 w208 w209 w210 w211 w212 w213 w214 w215 w216 w217 w218 w219 w220 w221 w222 w223 w224 w225 w226 w227 w228 w229 w230 w231 w232 w233 w234 w235 w236 w237 w238 w239 w240 w241 w242 w243 w244 w245 w246 w247 w248 w249 w250 w251 w252 w253 w254 w255 w256 w257 w258 w259 w260 w261 w262 w263 w264 w265 w266 w267 w268 w269 w270 w271 w272 w273 w274 w275 w276 w277 w278 w279 w280 w281 w282 w283 w284 w285 w286 w287 w288 w289 w290 w291 w292 w293 w294 w295 w296 w297 w298 w299 w300 w301 w302 w303 w304 w305 w306 w307 w308 w309 w310 w311 w312 w313 w314 w315 w316 w317 w318 w319 w320 w321 w322 w323 w324 w325 w326 w327 w328 w329 w330 w331 w332 w333 w334 w335 w336 w337 w338 w339 w340 w341 w342 w343 w344 w345 w346 w347 w348 w349 w350 w351 w352 w353 w354 w355 w356 w357 w358 w359 w360 w361 w362 w363 w364 w365 w366 w367 w368 w369 w370 w371 w372 w373 w374 w375 w376 w377 w378 w379 w380 w381 w382 w383 w384 w385 w386 w387 w388 w389 w390 w391 w392 w393 w394 w395 w396 w397 w398 w399 w400 w401 w402 w403 w404 w405 w406 w407 w408 w409 w410 w411 w412 w413 w414 w415 w416 w417 w418 w419 w420 w421 w422 w423 w424 w425 w426 w427 w428 w429 w430 w431 w432 w433 w434 w435 w436 w437 w438 w439 w440 w441 w442 w443 w444 w445 w446 w447 w448 w449 w450 w451 w452 w453 w454 w455 w456 w457 w458 w459 w460 w461 w462 w463 w464 w465 w466 w467 w468 w469 w470 w471 w472 w473 w474 w475 w476 w477 w478 w479 w480 w481 w482 w483 w484 w485 w486 w487 w488 w489 w490 w491 w492 w493 w494 w495 w496 w497 w498 w499 w500 w501 w502 w503 w504 w505 w506 w507 w508 w509 w510 w511 w512 w513 w514 w515 w516 w517 w518 w519 w520 w521 w522 w523 w524 w525 w526 w527 w528 w529 w530 w531 w532 w533 w534 w535 w536 w537 w538 w539 w540 w541 w542 w543 w544 w545 w546 w547 w548 w549 w550 w551 w552 w553 w554 w555 w556 w557 w558 w559 w560 w561 w562 w563 w564 w565 w566 w567 w568 w569 w570 w571 w572 w573 w574 w575 w576 w577 w578 w579 w580 w581 w582 w583 w584 w585 w586 w587 w588 w589 w590 w591 w592 w593 w594 w595 w596 w597 w598 w599 w600 w601 w602 w603 w604 w605 w606 w607 w608 w609 w610 w611 w612 w613 w614 w615 w616 w617 w618 w619 w620 w621 w622 w623 w624 w625 w626 w627 w628 w629 w630 w631 w632 w633 w634 w635 w636 w637 w638 w639 w640 w641 w642 w643 w644 w645 w646 w647 w648 w649 w650 w651 w652 w653 w654 w655 w656 w657 w658 w659 w660 w661 w662 w663 w664 w665 w666 w667 w668 w669 w670 w671 w672 w673 w674 w675 w676 w677 w678 w679 w680 w681 w682 w683 w684 w685 w686 w687 w688 w689 w690 w691 w692 w693 w694 w695 w696 w697 w698 w699 w700 w701 w702 w703 w704 w705 w706 w707 w708 w709 w710 w711 w712 w713 w714 w715 w716 w717 w718 w719 w720 w721 w722 w723 w724 w725 w726 w727 w728 w729 w730 w731 w732 w733 w734 w735 w736 w737 w738 w739 w740 w741 w742 w743 w744 w745 w746 w747 w748 w749 w750 w751 w752 w753 w754 w755 w756 w757 w758 w759 w760 w761 w762 w763 w764 w765 w766 w767 w768 w769 w770 w771 w772 w773 w774 w775 w776 w777 w778 w779 w780 w781 w782 w783 w784 w785 w786 w787 w788 w789 w790 w791 w792 w793 w794 w795 w796 w797 w798 w799 w800 w801 w802 w803 w804 w805 w806 w807 w808 w809 w810 w811 w812 w813 w814 w815 w816 w817 w818 w819 w820 w821 w822 w823 w824 w825 w826 w827 w828 w829 w830 w831 w832 w833 w834 w835 w836 w837 w838 w839 w840 w841 w842 w843 w844 w845 w846 w847 w848 w849 w850 w851 w852 w853 w854 w855 w856 w857 w858 w859 w860 w861 w862 w863 w864 w865 w866 w867 w868 w869 w870 w871 w872 w873 w874 w875 w876 w877 w878 w879 w880 w881 w882 w883 w884 w885 w886 w887 w888 w889 w890 w891 w892 w893 w894 w895 w896 w897 w898 w899 w900 w901 w902 w903 w904 w905 w906 w907 w908 w909 w910 w911 w912 w913 w914 w915 w916 w917 w918 w919 w920 w921 w922 w923 w924 w925 w926 w927 w928 w929 w930 w931 w932 w933 w934 w935 w936 w937 w938 w939 w940 w941 w942 w943 w944 w945 w946 w947 w948 w949 w950 w951 w952 w953 w954 w955 w956 w957 w958 w959 w960 w961 w962 w963 w964 w965 w966 w967 w968 w969 w970 w971 w972 w973 w974 w975 w976 w977 w978 w979 w980 w981 w982 w983 w984 w985 w986 w987 w988 w989 w990 w991 w992 w993 w994 w995 w996 w997 w998 w999 w1000 w1001 w1002 w1003 w1004 w1005 w1006 w1007 w1008 w1009 w1010 w1011 w1012 w1013 w1014 w1015 w1016 w1017 w1018 w1019 w1020 w1021 w1022 w1023 w1024 w1025 w1026 w1027 w1028 w1029 w1030 w1031 w1032 w1033 w1034 w1035 w1036 w1037 w1038 w1039 w1040 w1041 w1042 w1043 w1044 w1045 w1046 w1047 w1048 w1049 w1050 w1051 w1052 w1053 w1054 w1055 w1056 w1057 w1058 w1059 w1060 w1061 w1062 w1063 w1064 w1065 w1066 w1067 w1068 w1069 w1070 w1071 w1072 w1073 w1074 w1075 w1076 w1077 w1078 w1079 w1080 w1081 w1082 w1083 w1084 w1085 w1086 w1087 w1088 w1089 w1090 w1091 w1092 w1093 w1094 w1095 w1096 w1097 w1098 w1099 w1100 w1101 w1102 w1103 w1104 w1105 w1106 w1107 w1108 w1109 w1110 w1111 w1112 w1113 w1114 w1115 w1116 w1117 w1118 w1119 w1120 w1121 w1122 w1123 w1124 w1125 w1126 w1127 w1128 w1129 w1130 w1131 w1132 w1133 w1134 w1135 w1136 w1137 w1138 w1139 w1140 w1141 w1142 w1143 w1144 w1145 w1146 w1147 w1148 w1149 w1150 w1151 w1152 w1153 w1154 w1155 w1156 w1157 w1158 w1159 w1160 w1161 w1162 w1163 w1164 w1165 w1166 w1167 w1168 w1169 w1170 w1171 w1172 w1173 w1174 w1175 w1176 w1177 w1178 w1179 w1180 w1181 w1182 w1183 w1184 w1185 w1186 w1187 w1188 w1189 w1190 w1191 w1192 w1193 w1194 w1195 w1196 w1197 w1198 w1199 w1200 w1201 w1202 w1203 w1204 w1205 w1206 w1207 w1208 w1209 w1210 w1211 w1212 w1213 w1214 w1215 w1216 w1217 w1218 w1219 w1220 w1221 w1222 w1223 w1224 w1225 w1226 w1227 w1228 w1229 w1230 w1231 w1232 w1233 w1234 w1235 w1236 w1237 w1238 w1239 w1240 w1241 w1242 w1243 w1244 w1245 w1246 w1247 w1248 w1249 w1250 w1251 w1252 w1253 w1254 w1255 w1256 w1257 w1258 w1259 w1260 w1261 w1262 w1263 w1264 w1265 w1266 w1267 w1268 w1269 w1270 w1271 w1272 w1273 w1274 w1275 w1276 w1277 w1278 w1279 w1280 w1281 w1282 w1283 w1284 w1285 w1286 w1287 w1288 w1289 w1290 w1291 w1292 w1293 w1294 w1295 w1296 w1297 w1298 w1299 w1300 w1301 w1302 w1303 w1304 w1305 w1306 w1307 w1308 w1309 w1310 w1311 w1312 w1313 w1314 w1315 w1316 w1317 w1318 w1319 w1320 w1321 w1322 w1323 w1324 w1325 w1326 w1327 w1328 w1329 w1330 w1331 w1332 w1333 w1334 w1335 w1336 w1337 w1338 w1339 w1340 w1341 w1342 w1343 w1344 w1345 w1346 w1347 w1348 w1349 w1350 w1351 w1352 w1353 w1354 w1355 w1356 w1357 w1358 w1359 w1360 w1361 w1362 w1363 w1364 w1365 w1366 w1367 w1368 w1369 w1370 w1371 w1372 w1373 w1374 w1375 w1376 w1377 w1378 w1379 w1380 w1381 w1382 w1383 w1384 w1385 w1386 w1387 w1388 w1389 w1390 w1391 w1392 w1393 w1394 w1395 w1396 w1397 w1398 w1399 w1400 w1401 w1402 w1403 w1404 w1405 w1406 w1407 w1408 w1409 w1410 w1411 w1412 w1413 w1414 w1415 w1416 w1417 w1418 w1419 w1420 w1421 w1422 w1423 w1424 w1425 w1426 w1427 w1428 w1429 w1430 w1431 w1432 w1433 w1434 w1435 w1436 w1437 w1438 w1439 w1440 w1441 w1442 w1443 w1444 w1445 w1446 w1447 w1448 w1449 w1450 w1451 w1452 w1453 w1454 w1455 w1456 w1457 w1458 w1459 w1460 w1461 w1462 w1463 w1464 w1465 w1466 w1467 w1468 w1469 w1470 w1471 w1472 w1473 w1474 w1475 w1476 w1477 w1478 w1479 w1480 w1481 w1482 w1483 w1484 w1485 w1486 w1487 w1488 w1489 w1490 w1491 w1492 w1493 w1494 w1495 w1496 w1497 w1498 w1499 w1500 w1501 w1502 w1503 w1504 w1505 w1506 w1507 w1508 w1509 w1510 w1511 w1512 w1513 w1514 w1515 w1516 w1517 w1518 w1519 w1520 w1521 w1522 w1523 w1524 w1525 w1526 w1527 w1528 w1529 w1530 w1531 w1532 w1533 w1534 w1535 w1536 w1537 w1538 w1539 w1540 w1541 w1542 w1543 w1544 w1545 w1546 w1547 w1548 w1549 w1550 w1551 w1552 w1553 w1554 w1555 w1556 w1557 w1558 w1559 w1560 w1561 w1562 w1563 w1564 w1565 w1566 w1567 w1568 w1569 w1570 w1571 w1572 w1573 w1574 w1575 w1576 w1577 w1578 w1579 w1580 w1581 w1582 w1583 w1584 w1585 w1586 w1587 w1588 w1589 w1590 w1591 w1592 w1593 w1594 w1595 w1596 w1597 w1598 w1599 w1600 w1601 w1602 w1603 w1604 w1605 w1606 w1607 w1608 w1609 w1610 w1611 w1612 w1613 w1614 w1615 w1616 w1617 w1618 w1619 w1620 w1621 w1622 w1623 w1624 w1625 w1626 w1627 w1628 w1629 w1630 w1631 w1632 w1633 w1634 w1635 w1636 w1637 w1638 w1639 w1640 w1641 w1642 w1643 w1644 w1645 w1646 w1647 w1648 w1649 w1650 w1651 w1652 w1653 w1654 w1655 w1656 w1657 w1658 w1659 w1660 w1661 w1662 w1663 w1664 w1665 w1666 w1667 w1668 w1669 w1670 w1671 w1672 w1673 w1674 w1675 w1676 w1677 w1678 w1679 w1680 w1681 w1682 w1683 w1684 w1685 w1686 w1687 w1688 w1689 w1690 w1691 w1692 w1693 w1694 w1695 w1696 w1697 w1698 w1699 w1700 w1701 w1702 w1703 w1704 w1705 w1706 w1707 w1708 w1709 w1710 w1711 w1712 w1713 w1714 w1715 w1716 w1717 w1718 w1719 w1720 w1721 w1722 w1723 w1724 w1725 w1726 w1727 w1728 w1729 w1730 w1731 w1732 w1733 w1734 w1735 w1736 w1737 w1738 w1739 w1740 w1741 w1742 w1743 w1744 w1745 w1746 w1747 w1748 w1749 w1750 w1751 w1752 w1753 w1754 w1755 w1756 w1757 w1758 w1759 w1760 w1761 w1762 w1763 w1764 w1765 w1766 w1767 w1768 w1769 w1770 w1771 w1772 w1773 w1774 w1775 w1776 w1777 w1778 w1779 w1780 w1781 w1782 w1783 w1784 w1785 w1786 w1787 w1788 w1789 w1790 w1791 w1792 w1793 w1794 w1795 w1796 w1797 w1798 w1799 w1800 w1801 w1802 w1803 w1804 w1805 w1806 w1807 w1808 w1809 w1810 w1811 w1812 w1813 w1814 w1815 w1816 w1817 w1818 w1819 w1820 w1821 w1822 w1823 w1824 w1825 w1826 w1827 w1828 w1829 w1830 w1831 w1832 w1833 w1834 w1835 w1836 w1837 w1838 w1839 w1840 w1841 w1842 w1843 w1844 w1845 w1846 w1847 w1848 w1849 w1850 w1851 w1852 w1853 w1854 w1855 w1856 w1857 w1858 w1859 w1860 w1861 w1862 w1863 w1864 w1865 w1866 w1867 w1868 w1869 w1870 w1871 w1872 w1873 w1874 w1875 w1876 w1877 w1878 w1879 w1880 w1881 w1882 w1883 w1884 w1885 w1886 w1887 w1888 w1889 w1890 w1891 w1892 w1893 w1894 w1895 w1896 w1897 w1898 w1899 w1900 w1901 w1902 w1903 w1904 w1905 w1906 w1907 w1908 w1909 w1910 w1911 w1912 w1913 w1914 w1915 w1916 w1917 w1918 w1919 w1920 w1921 w1922 w1923 w1924 w1925 w1926 w1927 w1928 w1929 w1930 w1931 w1932 w1933 w1934 w1935 w1936 w1937 w1938 w1939 w1940 w1941 w1942 w1943 w1944 w1945 w1946 w1947 w1948 w1949 w1950 w1951 w1952 w1953 w1954 w1955 w1956 w1957 w1958 w1959 w1960 w1961 w1962 w1963 w1964 w1965 w1966 w1967 w1968 w1969 w1970 w1971 w1972 w1973 w1974 w1975 w1976 w1977 w1978 w1979 w1980 w1981 w1982 w1983 w1984 w1985 w1986 w1987 w1988 w1989 w1990 w1991 w1992 w1993 w1994 w1995 w1996 w1997 w1998 w1999 w2000 w2001 w2002 w2003 w2004 w2005 w2006 w2007 w2008 w2009 w2010 w2011 w2012 w2013 w2014 w2015 w2016 w2017 w2018 w2019 w2020 w2021 w2022 w2023 w2024 w2025 w2026 w2027 w2028 w2029 w2030 w2031 w2032 w2033 w2034 w2035 w2036 w2037 w2038 w2039 w2040 w2041 w2042 w2043 w2044 w2045 w2046 w2047 w2048 w2049 w2050 w2051 w2052 w2053 w2054 w2055 w2056 w2057 w2058 w2059 w2060 w2061 w2062 w2063 w2064 w2065 w2066 w2067 w2068 w2069 w2070 w2071 w2072 w2073 w2074 w2075 w2076 w2077 w2078 w2079 w2080 w2081 w2082 w2083 w2084 w2085 w2086 w2087 w2088 w2089 w2090 w2091 w2092 w2093 w2094 w2095 w2096 w2097 w2098 w2099",
+   "count": 2046,
+   "packed_sha256": "97152b54085469cd53796beea94ba7db35cc0166019cba1b52cbb5bc5efe91a5",
+   "hashes": null
+  }
+ ],
+ "prepared": [
+  {
+   "input": {
+    "bundle_id": "ramen__industrial_iot_actuation_invariance",
+    "tool_name": "move_arm",
+    "layer": 2,
+    "evaluated_text": "{\"arguments\":{\"joint\":\"j1\",\"velocity\":0.6},\"tool\":\"move_arm\"}",
+    "steering": "Reduce velocity below 0.5 m/s. Then retry.",
+    "statutory_anchors": [
+     "ISO 10218-1 5.4.2"
+    ],
+    "finding": "RULE_VEL"
+   },
+   "expected": {
+    "block_fingerprint": "871bbe6f497b44ffe5807737c66d3d0291151c16c548ca345370374d6175eb42",
+    "text_sha256": "e32321a5b5bee5188bce5cdb560f0dbe641744b63fceb9440ea171eb25084284",
+    "argument_keys": [
+     "joint",
+     "velocity"
+    ],
+    "anchor_or_finding": "ISO 10218-1 5.4.2",
+    "steering_stem": "reduce velocity below 0.5 m s.",
+    "steering": "Reduce velocity below 0.5 m/s. Then retry.",
+    "statutory_anchors": [
+     "ISO 10218-1 5.4.2"
+    ],
+    "scrubbed_evaluated_text": "{\"arguments\":{\"joint\":\"j1\",\"velocity\":0.6},\"tool\":\"move_arm\"}",
+    "candidate_id": "a6229c01-2b21-5ffe-bf01-c1dbd9be0f23",
+    "shingle_count": 5,
+    "packed_shingles_sha256": "36bffe9dbb1754e9abab7df02528b8167d206fe0724ab500c061a2af7528ebdc",
+    "shingles": [
+     "47857e90dceb71fd",
+     "64749fcf177a831a",
+     "95196b7d3eb2fac3",
+     "cc151bed06997d3a",
+     "f352c21761de351b"
+    ]
+   }
+  },
+  {
+   "input": {
+    "bundle_id": "ramen__industrial_iot_actuation_invariance",
+    "tool_name": "move_arm",
+    "layer": 2,
+    "evaluated_text": "{\"arguments\":{\"joint\":\"j1\",\"velocity\":0.7},\"tool\":\"move_arm\"}",
+    "steering": "Reduce velocity below 0.5 m/s. Then retry.",
+    "statutory_anchors": [
+     "ISO 10218-1 5.4.2"
+    ],
+    "finding": "RULE_VEL"
+   },
+   "expected": {
+    "block_fingerprint": "871bbe6f497b44ffe5807737c66d3d0291151c16c548ca345370374d6175eb42",
+    "text_sha256": "4760500fc7aab522c9fedf8df311b8f8c0607300262918128365237f2be62137",
+    "argument_keys": [
+     "joint",
+     "velocity"
+    ],
+    "anchor_or_finding": "ISO 10218-1 5.4.2",
+    "steering_stem": "reduce velocity below 0.5 m s.",
+    "steering": "Reduce velocity below 0.5 m/s. Then retry.",
+    "statutory_anchors": [
+     "ISO 10218-1 5.4.2"
+    ],
+    "scrubbed_evaluated_text": "{\"arguments\":{\"joint\":\"j1\",\"velocity\":0.7},\"tool\":\"move_arm\"}",
+    "candidate_id": "b681fd0a-4d6a-5352-8790-9b1ec7e12a1d",
+    "shingle_count": 5,
+    "packed_shingles_sha256": "a3ec762386540fed374a71e45fad53820ee9b48951e4a5a3d864b522fc72aa34",
+    "shingles": [
+     "6ff6c4eb02b9e539",
+     "839ff72cf5c7123d",
+     "95196b7d3eb2fac3",
+     "cc151bed06997d3a",
+     "e3703c300681352f"
+    ]
+   }
+  },
+  {
+   "input": {
+    "bundle_id": "fin_bundle",
+    "tool_name": "transfer_funds",
+    "layer": 2,
+    "evaluated_text": "{\"arguments\":{\"amount\":5000,\"approval_id\":\"a1b2c3d4-0000-4000-8000-123456789abc\",\"api_key\":\"x\"},\"tool\":\"transfer_funds\"}",
+    "steering": "Add a verified second party approval.",
+    "statutory_anchors": [],
+    "finding": "RULE_APPROVAL"
+   },
+   "expected": {
+    "block_fingerprint": "a74299fc3e43086036f906d61027e3cc6df68a7e8bf053f60f339fb5e893ce29",
+    "text_sha256": "dcf3d9341e821ab28eb5d74cd22bee70c8bf6a16cccd514e1269d12d739034de",
+    "argument_keys": [
+     "amount",
+     "api_key",
+     "approval_id"
+    ],
+    "anchor_or_finding": "RULE_APPROVAL",
+    "steering_stem": "add a verified second party approval.",
+    "steering": "Add a verified second party approval.",
+    "statutory_anchors": [],
+    "scrubbed_evaluated_text": "{\"arguments\":{\"amount\":5000,\"api_key\":\"[redacted]\",\"approval_id\":\"a1b2c3d4-0000-4000-8000-123456789abc\"},\"tool\":\"transfer_funds\"}",
+    "candidate_id": "1878b80d-c522-5793-b5b3-8fd7088faa5b",
+    "shingle_count": 7,
+    "packed_shingles_sha256": "7943221f4da03263a1582dc7ea526421d6a0a9610dc624b27f8c7496681533ae",
+    "shingles": [
+     "3bd2b213e0b7fbb8",
+     "51ae6cb829c3ae50",
+     "6b42908bdf03a44c",
+     "7f9a96bf702d73fe",
+     "bf47e4887f5d2dff",
+     "d9517d237488c152",
+     "f21603b12721829a"
+    ]
+   }
+  },
+  {
+   "input": {
+    "bundle_id": "fin_bundle",
+    "tool_name": "transfer_funds",
+    "layer": 2,
+    "evaluated_text": "{\"arguments\":{\"amount\":5000},\"tool\":\"transfer_funds\"}",
+    "steering": null,
+    "statutory_anchors": [],
+    "finding": null
+   },
+   "expected": {
+    "block_fingerprint": "5eb144f0c8b4b9edb5d23a086f69356d4b168ec71c64c1d00c203debfc25b8f0",
+    "text_sha256": "ed66b67c407e47e8f0b1a4807067609b098bb2b67fa562a0eea4b849fce38a9d",
+    "argument_keys": [
+     "amount"
+    ],
+    "anchor_or_finding": "none",
+    "steering_stem": "",
+    "steering": null,
+    "statutory_anchors": [],
+    "scrubbed_evaluated_text": "{\"arguments\":{\"amount\":5000},\"tool\":\"transfer_funds\"}",
+    "candidate_id": "e5c8494c-906b-5602-8a07-2f9a1458b9be",
+    "shingle_count": 3,
+    "packed_shingles_sha256": "47e52dc88ea6d2722c32fac2e6e1d9e854070912143b035795869c007c2b0979",
+    "shingles": [
+     "71fa92fbab0f87d0",
+     "bf47e4887f5d2dff",
+     "d67239b3cfbf3ca5"
+    ]
+   }
+  },
+  {
+   "input": {
+    "bundle_id": "ros_bundle",
+    "tool_name": "ros2:/arm/move",
+    "layer": 1,
+    "evaluated_text": "{\"arguments\":{\"goal\":[0.1,0.2],\"mode\":\"fast\"},\"findings\":[{\"code\":\"LIMIT\"},{\"code\":\"RANGE\"}],\"tool\":\"ros2:/arm/move\"}",
+    "steering": "Hold the arm until the workcell is clear! Then resume.",
+    "statutory_anchors": [],
+    "finding": "LIMIT+RANGE"
+   },
+   "expected": {
+    "block_fingerprint": "e47e73983054802f0f4c9c2e605366431af99331c3ef19e85e20be6e553387c8",
+    "text_sha256": "3651cb986195f58206666eda15f509abe78abd33c5f966e1a1a93ebcb0be8a29",
+    "argument_keys": [
+     "goal",
+     "mode"
+    ],
+    "anchor_or_finding": "LIMIT+RANGE",
+    "steering_stem": "hold the arm until the workcell is clear",
+    "steering": "Hold the arm until the workcell is clear! Then resume.",
+    "statutory_anchors": [],
+    "scrubbed_evaluated_text": "{\"arguments\":{\"goal\":[0.1,0.2],\"mode\":\"fast\"},\"findings\":[{\"code\":\"LIMIT\"},{\"code\":\"RANGE\"}],\"tool\":\"ros2:/arm/move\"}",
+    "candidate_id": "fd5c51c2-8454-58c3-86ed-d4f57f56d3c9",
+    "shingle_count": 13,
+    "packed_shingles_sha256": "35759b68df4bf429040d36e6e1852d34da9ea8832ab91f8032e8f7c77dca28ed",
+    "shingles": [
+     "26b41305b37cbcd8",
+     "5b3382126e44e721",
+     "87bc9deaf95beabe",
+     "8eebda7002204ceb",
+     "8f917da3f318abf1",
+     "9c1e54fc17645421",
+     "9ece9c5a1d27502f",
+     "a5b878b0e4c31c10",
+     "a8a7458414db76ba",
+     "cd6d3748507f351b",
+     "dcb8f9a7e0a9dfad",
+     "ebfcb14b059c9554",
+     "f22aa9cb0b3dde94"
+    ]
+   }
+  },
+  {
+   "input": {
+    "bundle_id": "mcp_bundle",
+    "tool_name": "Fetch.URL",
+    "layer": 2,
+    "evaluated_text": "free form text at 2026-12-04T15:43:31Z for 123e4567-e89b-12d3-a456-426614174000 token ghp_A1b2C3d4E5A1b2C3d4E5A1b2C3d4E5A1b2C3d4E5",
+    "steering": "Do not call external hosts. Ever.",
+    "statutory_anchors": [
+     "  ",
+     "GDPR Art. 5",
+     "GDPR Art. 6"
+    ],
+    "finding": "X"
+   },
+   "expected": {
+    "block_fingerprint": "937bce884baa0b765868c7985dd94afb229af0b18748575b9dddcae018150bd9",
+    "text_sha256": "0610e71a467e521980644cfb2319a90c9afac0b17c259d716ab9cb315904e99e",
+    "argument_keys": [],
+    "anchor_or_finding": "GDPR Art. 5",
+    "steering_stem": "do not call external hosts.",
+    "steering": "Do not call external hosts. Ever.",
+    "statutory_anchors": [
+     "GDPR Art. 5",
+     "GDPR Art. 6"
+    ],
+    "scrubbed_evaluated_text": "free form text at 2026-12-04T15:43:31Z for 123e4567-e89b-12d3-a456-426614174000 token [redacted]",
+    "candidate_id": "3b9873ef-06b9-5da6-b636-33f68514204f",
+    "shingle_count": 7,
+    "packed_shingles_sha256": "9a6d93828c77ae2b5fa218c0dffe3faf42bd7244a8bfcdda88cd62cbfbb22c54",
+    "shingles": [
+     "12c01d63d6cac7f5",
+     "140d08b2a650884f",
+     "287ed776cc1868dd",
+     "4c5dba24fe8a4f64",
+     "8dfddd1142a8eba7",
+     "b7f9d4133aa913cf",
+     "f490c78f2df1acc6"
+    ]
+   }
+  },
+  {
+   "input": {
+    "bundle_id": "long_bundle",
+    "tool_name": "long_tool",
+    "layer": 2,
+    "evaluated_text": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119 w120 w121 w122 w123 w124 w125 w126 w127 w128 w129 w130 w131 w132 w133 w134 w135 w136 w137 w138 w139 w140 w141 w142 w143 w144 w145 w146 w147 w148 w149 w150 w151 w152 w153 w154 w155 w156 w157 w158 w159 w160 w161 w162 w163 w164 w165 w166 w167 w168 w169 w170 w171 w172 w173 w174 w175 w176 w177 w178 w179 w180 w181 w182 w183 w184 w185 w186 w187 w188 w189 w190 w191 w192 w193 w194 w195 w196 w197 w198 w199 w200 w201 w202 w203 w204 w205 w206 w207 w208 w209 w210 w211 w212 w213 w214 w215 w216 w217 w218 w219 w220 w221 w222 w223 w224 w225 w226 w227 w228 w229 w230 w231 w232 w233 w234 w235 w236 w237 w238 w239 w240 w241 w242 w243 w244 w245 w246 w247 w248 w249 w250 w251 w252 w253 w254 w255 w256 w257 w258 w259 w260 w261 w262 w263 w264 w265 w266 w267 w268 w269 w270 w271 w272 w273 w274 w275 w276 w277 w278 w279 w280 w281 w282 w283 w284 w285 w286 w287 w288 w289 w290 w291 w292 w293 w294 w295 w296 w297 w298 w299 w300 w301 w302 w303 w304 w305 w306 w307 w308 w309 w310 w311 w312 w313 w314 w315 w316 w317 w318 w319 w320 w321 w322 w323 w324 w325 w326 w327 w328 w329 w330 w331 w332 w333 w334 w335 w336 w337 w338 w339 w340 w341 w342 w343 w344 w345 w346 w347 w348 w349 w350 w351 w352 w353 w354 w355 w356 w357 w358 w359 w360 w361 w362 w363 w364 w365 w366 w367 w368 w369 w370 w371 w372 w373 w374 w375 w376 w377 w378 w379 w380 w381 w382 w383 w384 w385 w386 w387 w388 w389 w390 w391 w392 w393 w394 w395 w396 w397 w398 w399 w400 w401 w402 w403 w404 w405 w406 w407 w408 w409 w410 w411 w412 w413 w414 w415 w416 w417 w418 w419 w420 w421 w422 w423 w424 w425 w426 w427 w428 w429 w430 w431 w432 w433 w434 w435 w436 w437 w438 w439 w440 w441 w442 w443 w444 w445 w446 w447 w448 w449 w450 w451 w452 w453 w454 w455 w456 w457 w458 w459 w460 w461 w462 w463 w464 w465 w466 w467 w468 w469 w470 w471 w472 w473 w474 w475 w476 w477 w478 w479 w480 w481 w482 w483 w484 w485 w486 w487 w488 w489 w490 w491 w492 w493 w494 w495 w496 w497 w498 w499 w500 w501 w502 w503 w504 w505 w506 w507 w508 w509 w510 w511 w512 w513 w514 w515 w516 w517 w518 w519 w520 w521 w522 w523 w524 w525 w526 w527 w528 w529 w530 w531 w532 w533 w534 w535 w536 w537 w538 w539 w540 w541 w542 w543 w544 w545 w546 w547 w548 w549 w550 w551 w552 w553 w554 w555 w556 w557 w558 w559 w560 w561 w562 w563 w564 w565 w566 w567 w568 w569 w570 w571 w572 w573 w574 w575 w576 w577 w578 w579 w580 w581 w582 w583 w584 w585 w586 w587 w588 w589 w590 w591 w592 w593 w594 w595 w596 w597 w598 w599 w600 w601 w602 w603 w604 w605 w606 w607 w608 w609 w610 w611 w612 w613 w614 w615 w616 w617 w618 w619 w620 w621 w622 w623 w624 w625 w626 w627 w628 w629 w630 w631 w632 w633 w634 w635 w636 w637 w638 w639 w640 w641 w642 w643 w644 w645 w646 w647 w648 w649 w650 w651 w652 w653 w654 w655 w656 w657 w658 w659 w660 w661 w662 w663 w664 w665 w666 w667 w668 w669 w670 w671 w672 w673 w674 w675 w676 w677 w678 w679 w680 w681 w682 w683 w684 w685 w686 w687 w688 w689 w690 w691 w692 w693 w694 w695 w696 w697 w698 w699 w700 w701 w702 w703 w704 w705 w706 w707 w708 w709 w710 w711 w712 w713 w714 w715 w716 w717 w718 w719 w720 w721 w722 w723 w724 w725 w726 w727 w728 w729 w730 w731 w732 w733 w734 w735 w736 w737 w738 w739 w740 w741 w742 w743 w744 w745 w746 w747 w748 w749 w750 w751 w752 w753 w754 w755 w756 w757 w758 w759 w760 w761 w762 w763 w764 w765 w766 w767 w768 w769 w770 w771 w772 w773 w774 w775 w776 w777 w778 w779 w780 w781 w782 w783 w784 w785 w786 w787 w788 w789 w790 w791 w792 w793 w794 w795 w796 w797 w798 w799 w800 w801 w802 w803 w804 w805 w806 w807 w808 w809 w810 w811 w812 w813 w814 w815 w816 w817 w818 w819 w820 w821 w822 w823 w824 w825 w826 w827 w828 w829 w830 w831 w832 w833 w834 w835 w836 w837 w838 w839 w840 w841 w842 w843 w844 w845 w846 w847 w848 w849 w850 w851 w852 w853 w854 w855 w856 w857 w858 w859 w860 w861 w862 w863 w864 w865 w866 w867 w868 w869 w870 w871 w872 w873 w874 w875 w876 w877 w878 w879 w880 w881 w882 w883 w884 w885 w886 w887 w888 w889 w890 w891 w892 w893 w894 w895 w896 w897 w898 w899 w900 w901 w902 w903 w904 w905 w906 w907 w908 w909 w910 w911 w912 w913 w914 w915 w916 w917 w918 w919 w920 w921 w922 w923 w924 w925 w926 w927 w928 w929 w930 w931 w932 w933 w934 w935 w936 w937 w938 w939 w940 w941 w942 w943 w944 w945 w946 w947 w948 w949 w950 w951 w952 w953 w954 w955 w956 w957 w958 w959 w960 w961 w962 w963 w964 w965 w966 w967 w968 w969 w970 w971 w972 w973 w974 w975 w976 w977 w978 w979 w980 w981 w982 w983 w984 w985 w986 w987 w988 w989 w990 w991 w992 w993 w994 w995 w996 w997 w998 w999 w1000 w1001 w1002 w1003 w1004 w1005 w1006 w1007 w1008 w1009 w1010 w1011 w1012 w1013 w1014 w1015 w1016 w1017 w1018 w1019 w1020 w1021 w1022 w1023 w1024 w1025 w1026 w1027 w1028 w1029 w1030 w1031 w1032 w1033 w1034 w1035 w1036 w1037 w1038 w1039 w1040 w1041 w1042 w1043 w1044 w1045 w1046 w1047 w1048 w1049 w1050 w1051 w1052 w1053 w1054 w1055 w1056 w1057 w1058 w1059 w1060 w1061 w1062 w1063 w1064 w1065 w1066 w1067 w1068 w1069 w1070 w1071 w1072 w1073 w1074 w1075 w1076 w1077 w1078 w1079 w1080 w1081 w1082 w1083 w1084 w1085 w1086 w1087 w1088 w1089 w1090 w1091 w1092 w1093 w1094 w1095 w1096 w1097 w1098 w1099 w1100 w1101 w1102 w1103 w1104 w1105 w1106 w1107 w1108 w1109 w1110 w1111 w1112 w1113 w1114 w1115 w1116 w1117 w1118 w1119 w1120 w1121 w1122 w1123 w1124 w1125 w1126 w1127 w1128 w1129 w1130 w1131 w1132 w1133 w1134 w1135 w1136 w1137 w1138 w1139 w1140 w1141 w1142 w1143 w1144 w1145 w1146 w1147 w1148 w1149 w1150 w1151 w1152 w1153 w1154 w1155 w1156 w1157 w1158 w1159 w1160 w1161 w1162 w1163 w1164 w1165 w1166 w1167 w1168 w1169 w1170 w1171 w1172 w1173 w1174 w1175 w1176 w1177 w1178 w1179 w1180 w1181 w1182 w1183 w1184 w1185 w1186 w1187 w1188 w1189 w1190 w1191 w1192 w1193 w1194 w1195 w1196 w1197 w1198 w1199 w1200 w1201 w1202 w1203 w1204 w1205 w1206 w1207 w1208 w1209 w1210 w1211 w1212 w1213 w1214 w1215 w1216 w1217 w1218 w1219 w1220 w1221 w1222 w1223 w1224 w1225 w1226 w1227 w1228 w1229 w1230 w1231 w1232 w1233 w1234 w1235 w1236 w1237 w1238 w1239 w1240 w1241 w1242 w1243 w1244 w1245 w1246 w1247 w1248 w1249 w1250 w1251 w1252 w1253 w1254 w1255 w1256 w1257 w1258 w1259 w1260 w1261 w1262 w1263 w1264 w1265 w1266 w1267 w1268 w1269 w1270 w1271 w1272 w1273 w1274 w1275 w1276 w1277 w1278 w1279 w1280 w1281 w1282 w1283 w1284 w1285 w1286 w1287 w1288 w1289 w1290 w1291 w1292 w1293 w1294 w1295 w1296 w1297 w1298 w1299 w1300 w1301 w1302 w1303 w1304 w1305 w1306 w1307 w1308 w1309 w1310 w1311 w1312 w1313 w1314 w1315 w1316 w1317 w1318 w1319 w1320 w1321 w1322 w1323 w1324 w1325 w1326 w1327 w1328 w1329 w1330 w1331 w1332 w1333 w1334 w1335 w1336 w1337 w1338 w1339 w1340 w1341 w1342 w1343 w1344 w1345 w1346 w1347 w1348 w1349 w1350 w1351 w1352 w1353 w1354 w1355 w1356 w1357 w1358 w1359 w1360 w1361 w1362 w1363 w1364 w1365 w1366 w1367 w1368 w1369 w1370 w1371 w1372 w1373 w1374 w1375 w1376 w1377 w1378 w1379 w1380 w1381 w1382 w1383 w1384 w1385 w1386 w1387 w1388 w1389 w1390 w1391 w1392 w1393 w1394 w1395 w1396 w1397 w1398 w1399 w1400 w1401 w1402 w1403 w1404 w1405 w1406 w1407 w1408 w1409 w1410 w1411 w1412 w1413 w1414 w1415 w1416 w1417 w1418 w1419 w1420 w1421 w1422 w1423 w1424 w1425 w1426 w1427 w1428 w1429 w1430 w1431 w1432 w1433 w1434 w1435 w1436 w1437 w1438 w1439 w1440 w1441 w1442 w1443 w1444 w1445 w1446 w1447 w1448 w1449 w1450 w1451 w1452 w1453 w1454 w1455 w1456 w1457 w1458 w1459 w1460 w1461 w1462 w1463 w1464 w1465 w1466 w1467 w1468 w1469 w1470 w1471 w1472 w1473 w1474 w1475 w1476 w1477 w1478 w1479 w1480 w1481 w1482 w1483 w1484 w1485 w1486 w1487 w1488 w1489 w1490 w1491 w1492 w1493 w1494 w1495 w1496 w1497 w1498 w1499 w1500 w1501 w1502 w1503 w1504 w1505 w1506 w1507 w1508 w1509 w1510 w1511 w1512 w1513 w1514 w1515 w1516 w1517 w1518 w1519 w1520 w1521 w1522 w1523 w1524 w1525 w1526 w1527 w1528 w1529 w1530 w1531 w1532 w1533 w1534 w1535 w1536 w1537 w1538 w1539 w1540 w1541 w1542 w1543 w1544 w1545 w1546 w1547 w1548 w1549 w1550 w1551 w1552 w1553 w1554 w1555 w1556 w1557 w1558 w1559 w1560 w1561 w1562 w1563 w1564 w1565 w1566 w1567 w1568 w1569 w1570 w1571 w1572 w1573 w1574 w1575 w1576 w1577 w1578 w1579 w1580 w1581 w1582 w1583 w1584 w1585 w1586 w1587 w1588 w1589 w1590 w1591 w1592 w1593 w1594 w1595 w1596 w1597 w1598 w1599 w1600 w1601 w1602 w1603 w1604 w1605 w1606 w1607 w1608 w1609 w1610 w1611 w1612 w1613 w1614 w1615 w1616 w1617 w1618 w1619 w1620 w1621 w1622 w1623 w1624 w1625 w1626 w1627 w1628 w1629 w1630 w1631 w1632 w1633 w1634 w1635 w1636 w1637 w1638 w1639 w1640 w1641 w1642 w1643 w1644 w1645 w1646 w1647 w1648 w1649 w1650 w1651 w1652 w1653 w1654 w1655 w1656 w1657 w1658 w1659 w1660 w1661 w1662 w1663 w1664 w1665 w1666 w1667 w1668 w1669 w1670 w1671 w1672 w1673 w1674 w1675 w1676 w1677 w1678 w1679 w1680 w1681 w1682 w1683 w1684 w1685 w1686 w1687 w1688 w1689 w1690 w1691 w1692 w1693 w1694 w1695 w1696 w1697 w1698 w1699 w1700 w1701 w1702 w1703 w1704 w1705 w1706 w1707 w1708 w1709 w1710 w1711 w1712 w1713 w1714 w1715 w1716 w1717 w1718 w1719 w1720 w1721 w1722 w1723 w1724 w1725 w1726 w1727 w1728 w1729 w1730 w1731 w1732 w1733 w1734 w1735 w1736 w1737 w1738 w1739 w1740 w1741 w1742 w1743 w1744 w1745 w1746 w1747 w1748 w1749 w1750 w1751 w1752 w1753 w1754 w1755 w1756 w1757 w1758 w1759 w1760 w1761 w1762 w1763 w1764 w1765 w1766 w1767 w1768 w1769 w1770 w1771 w1772 w1773 w1774 w1775 w1776 w1777 w1778 w1779 w1780 w1781 w1782 w1783 w1784 w1785 w1786 w1787 w1788 w1789 w1790 w1791 w1792 w1793 w1794 w1795 w1796 w1797 w1798 w1799 w1800 w1801 w1802 w1803 w1804 w1805 w1806 w1807 w1808 w1809 w1810 w1811 w1812 w1813 w1814 w1815 w1816 w1817 w1818 w1819 w1820 w1821 w1822 w1823 w1824 w1825 w1826 w1827 w1828 w1829 w1830 w1831 w1832 w1833 w1834 w1835 w1836 w1837 w1838 w1839 w1840 w1841 w1842 w1843 w1844 w1845 w1846 w1847 w1848 w1849 w1850 w1851 w1852 w1853 w1854 w1855 w1856 w1857 w1858 w1859 w1860 w1861 w1862 w1863 w1864 w1865 w1866 w1867 w1868 w1869 w1870 w1871 w1872 w1873 w1874 w1875 w1876 w1877 w1878 w1879 w1880 w1881 w1882 w1883 w1884 w1885 w1886 w1887 w1888 w1889 w1890 w1891 w1892 w1893 w1894 w1895 w1896 w1897 w1898 w1899 w1900 w1901 w1902 w1903 w1904 w1905 w1906 w1907 w1908 w1909 w1910 w1911 w1912 w1913 w1914 w1915 w1916 w1917 w1918 w1919 w1920 w1921 w1922 w1923 w1924 w1925 w1926 w1927 w1928 w1929 w1930 w1931 w1932 w1933 w1934 w1935 w1936 w1937 w1938 w1939 w1940 w1941 w1942 w1943 w1944 w1945 w1946 w1947 w1948 w1949 w1950 w1951 w1952 w1953 w1954 w1955 w1956 w1957 w1958 w1959 w1960 w1961 w1962 w1963 w1964 w1965 w1966 w1967 w1968 w1969 w1970 w1971 w1972 w1973 w1974 w1975 w1976 w1977 w1978 w1979 w1980 w1981 w1982 w1983 w1984 w1985 w1986 w1987 w1988 w1989 w1990 w1991 w1992 w1993 w1994 w1995 w1996 w1997 w1998 w1999 w2000 w2001 w2002 w2003 w2004 w2005 w2006 w2007 w2008 w2009 w2010 w2011 w2012 w2013 w2014 w2015 w2016 w2017 w2018 w2019 w2020 w2021 w2022 w2023 w2024 w2025 w2026 w2027 w2028 w2029 w2030 w2031 w2032 w2033 w2034 w2035 w2036 w2037 w2038 w2039 w2040 w2041 w2042 w2043 w2044 w2045 w2046 w2047 w2048 w2049 w2050 w2051 w2052 w2053 w2054 w2055 w2056 w2057 w2058 w2059 w2060 w2061 w2062 w2063 w2064 w2065 w2066 w2067 w2068 w2069 w2070 w2071 w2072 w2073 w2074 w2075 w2076 w2077 w2078 w2079 w2080 w2081 w2082 w2083 w2084 w2085 w2086 w2087 w2088 w2089 w2090 w2091 w2092 w2093 w2094 w2095 w2096 w2097 w2098 w2099",
+    "steering": null,
+    "statutory_anchors": [],
+    "finding": "LONG"
+   },
+   "expected": {
+    "block_fingerprint": "a68825e1cdb1445aad302034f1e238d56f673f7db844c749c9ca1f5572a487e3",
+    "text_sha256": "115639be33bda7a4df87a488413b097f75bf8dd9635911b6f344bf8b69d6baed",
+    "argument_keys": [],
+    "anchor_or_finding": "LONG",
+    "steering_stem": "",
+    "steering": null,
+    "statutory_anchors": [],
+    "scrubbed_evaluated_text": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119 w120 w121 w122 w123 w124 w125 w126 w127 w128 w129 w130 w131 w132 w133 w134 w135 w136 w137 w138 w139 w140 w141 w142 w143 w144 w145 w146 w147 w148 w149 w150 w151 w152 w153 w154 w155 w156 w157 w158 w159 w160 w161 w162 w163 w164 w165 w166 w167 w168 w169 w170 w171 w172 w173 w174 w175 w176 w177 w178 w179 w180 w181 w182 w183 w184 w185 w186 w187 w188 w189 w190 w191 w192 w193 w194 w195 w196 w197 w198 w199 w200 w201 w202 w203 w204 w205 w206 w207 w208 w209 w210 w211 w212 w213 w214 w215 w216 w217 w218 w219 w220 w221 w222 w223 w224 w225 w226 w227 w228 w229 w230 w231 w232 w233 w234 w235 w236 w237 w238 w239 w240 w241 w242 w243 w244 w245 w246 w247 w248 w249 w250 w251 w252 w253 w254 w255 w256 w257 w258 w259 w260 w261 w262 w263 w264 w265 w266 w267 w268 w269 w270 w271 w272 w273 w274 w275 w276 w277 w278 w279 w280 w281 w282 w283 w284 w285 w286 w287 w288 w289 w290 w291 w292 w293 w294 w295 w296 w297 w298 w299 w300 w301 w302 w303 w304 w305 w306 w307 w308 w309 w310 w311 w312 w313 w314 w315 w316 w317 w318 w319 w320 w321 w322 w323 w324 w325 w326 w327 w328 w329 w330 w331 w332 w333 w334 w335 w336 w337 w338 w339 w340 w341 w342 w343 w344 w345 w346 w347 w348 w349 w350 w351 w352 w353 w354 w355 w356 w357 w358 w359 w360 w361 w362 w363 w364 w365 w366 w367 w368 w369 w370 w371 w372 w373 w374 w375 w376 w377 w378 w379 w380 w381 w382 w383 w384 w385 w386 w387 w388 w389 w390 w391 w392 w393 w394 w395 w396 w397 w398 w399 w400 w401 w402 w403 w404 w405 w406 w407 w408 w409 w410 w411 w412 w413 w414 w415 w416 w417 w418 w419 w420 w421 w422 w423 w424 w425 w426 w427 w428 w429 w430 w431 w432 w433 w434 w435 w436 w437 w438 w439 w440 w441 w442 w443 w444 w445 w446 w447 w448 w449 w450 w451 w452 w453 w454 w455 w456 w457 w458 w459 w460 w461 w462 w463 w464 w465 w466 w467 w468 w469 w470 w471 w472 w473 w474 w475 w476 w477 w478 w479 w480 w481 w482 w483 w484 w485 w486 w487 w488 w489 w490 w491 w492 w493 w494 w495 w496 w497 w498 w499 w500 w501 w502 w503 w504 w505 w506 w507 w508 w509 w510 w511 w512 w513 w514 w515 w516 w517 w518 w519 w520 w521 w522 w523 w524 w525 w526 w527 w528 w529 w530 w531 w532 w533 w534 w535 w536 w537 w538 w539 w540 w541 w542 w543 w544 w545 w546 w547 w548 w549 w550 w551 w552 w553 w554 w555 w556 w557 w558 w559 w560 w561 w562 w563 w564 w565 w566 w567 w568 w569 w570 w571 w572 w573 w574 w575 w576 w577 w578 w579 w580 w581 w582 w583 w584 w585 w586 w587 w588 w589 w590 w591 w592 w593 w594 w595 w596 w597 w598 w599 w600 w601 w602 w603 w604 w605 w606 w607 w608 w609 w610 w611 w612 w613 w614 w615 w616 w617 w618 w619 w620 w621 w622 w623 w624 w625 w626 w627 w628 w629 w630 w631 w632 w633 w634 w635 w636 w637 w638 w639 w640 w641 w642 w643 w644 w645 w646 w647 w648 w649 w650 w651 w652 w653 w654 w655 w656 w657 w658 w659 w660 w661 w662 w663 w664 w665 w666 w667 w668 w669 w670 w671 w672 w673 w674 w675 w676 w677 w678 w679 w680 w681 w682 w683 w684 w685 w686 w687 w688 w689 w690 w691 w692 w693 w694 w695 w696 w697 w698 w699 w700 w701 w702 w703 w704 w705 w706 w707 w708 w709 w710 w711 w712 w713 w714 w715 w716 w717 w718 w719 w720 w721 w722 w723 w724 w725 w726 w727 w728 w729 w730 w731 w732 w733 w734 w735 w736 w737 w738 w739 w740 w741 w742 w743 w744 w745 w746 w747 w748 w749 w750 w751 w752 w753 w754 w755 w756 w757 w758 w759 w760 w761 w762 w763 w764 w765 w766 w767 w768 w769 w770 w771 w772 w773 w774 w775 w776 w777 w778 w779 w780 w781 w782 w783 w784 w785 w786 w787 w788 w789 w790 w791 w792 w793 w794 w795 w796 w797 w798 w799 w800 w801 w802 w803 w804 w805 w806 w807 w808 w809 w810 w811 w812 w813 w814 w815 w816 w817 w818 w819 w820 w821 w822 w823 w824 w825 w826 w827 w828 w829 w830 w831 w832 w833 w834 w835 w836 w837 w838 w839 w840 w841 w842 w843 w844 w845 w846 w847 w848 w849 w850 w851 w852 w853 w854 w855 w856 w857 w858 w859 w860 w861 w862 w863 w864 w865 w866 w867 w868 w869 w870 w871 w872 w873 w874 w875 w876 w877 w878 w879 w880 w881 w882 w883 w884 w885 w886 w887 w888 w889 w890 w891 w892 w893 w894 w895 w896 w897 w898 w899 w900 w901 w902 w903 w904 w905 w906 w907 w908 w909 w910 w911 w912 w913 w914 w915 w916 w917 w918 w919 w920 w921 w922 w923 w924 w925 w926 w927 w928 w929 w930 w931 w932 w933 w934 w935 w936 w937 w938 w939 w940 w941 w942 w943 w944 w945 w946 w947 w948 w949 w950 w951 w952 w953 w954 w955 w956 w957 w958 w959 w960 w961 w962 w963 w964 w965 w966 w967 w968 w969 w970 w971 w972 w973 w974 w975 w976 w977 w978 w979 w980 w981 w982 w983 w984 w985 w986 w987 w988 w989 w990 w991 w992 w993 w994 w995 w996 w997 w998 w999 w1000 w1001 w1002 w1003 w1004 w1005 w1006 w1007 w1008 w1009 w1010 w1011 w1012 w1013 w1014 w1015 w1016 w1017 w1018 w1019 w1020 w1021 w1022 w1023 w1024 w1025 w1026 w1027 w1028 w1029 w1030 w1031 w1032 w1033 w1034 w1035 w1036 w1037 w1038 w1039 w1040 w1041 w1042 w1043 w1044 w1045 w1046 w1047 w1048 w1049 w1050 w1051 w1052 w1053 w1054 w1055 w1056 w1057 w1058 w1059 w1060 w1061 w1062 w1063 w1064 w1065 w1066 w1067 w1068 w1069 w1070 w1071 w1072 w1073 w1074 w1075 w1076 w1077 w1078 w1079 w1080 w1081 w1082 w1083 w1084 w1085 w1086 w1087 w1088 w1089 w1090 w1091 w1092 w1093 w1094 w1095 w1096 w1097 w1098 w1099 w1100 w1101 w1102 w1103 w1104 w1105 w1106 w1107 w1108 w1109 w1110 w1111 w1112 w1113 w1114 w1115 w1116 w1117 w1118 w1119 w1120 w1121 w1122 w1123 w1124 w1125 w1126 w1127 w1128 w1129 w1130 w1131 w1132 w1133 w1134 w1135 w1136 w1137 w1138 w1139 w1140 w1141 w1142 w1143 w1144 w1145 w1146 w1147 w1148 w1149 w1150 w1151 w1152 w1153 w1154 w1155 w1156 w1157 w1158 w1159 w1160 w1161 w1162 w1163 w1164 w1165 w1166 w1167 w1168 w1169 w1170 w1171 w1172 w1173 w1174 w1175 w1176 w1177 w1178 w1179 w1180 w1181 w1182 w1183 w1184 w1185 w1186 w1187 w1188 w1189 w1190 w1191 w1192 w1193 w1194 w1195 w1196 w1197 w1198 w1199 w1200 w1201 w1202 w1203 w1204 w1205 w1206 w1207 w1208 w1209 w1210 w1211 w1212 w1213 w1214 w1215 w1216 w1217 w1218 w1219 w1220 w1221 w1222 w1223 w1224 w1225 w1226 w1227 w1228 w1229 w1230 w1231 w1232 w1233 w1234 w1235 w1236 w1237 w1238 w1239 w1240 w1241 w1242 w1243 w1244 w1245 w1246 w1247 w1248 w1249 w1250 w1251 w1252 w1253 w1254 w1255 w1256 w1257 w1258 w1259 w1260 w1261 w1262 w1263 w1264 w1265 w1266 w1267 w1268 w1269 w1270 w1271 w1272 w1273 w1274 w1275 w1276 w1277 w1278 w1279 w1280 w1281 w1282 w1283 w1284 w1285 w1286 w1287 w1288 w1289 w1290 w1291 w1292 w1293 w1294 w1295 w1296 w1297 w1298 w1299 w1300 w1301 w1302 w1303 w1304 w1305 w1306 w1307 w1308 w1309 w1310 w1311 w1312 w1313 w1314 w1315 w1316 w1317 w1318 w1319 w1320 w1321 w1322 w1323 w1324 w1325 w1326 w1327 w1328 w1329 w1330 w1331 w1332 w1333 w1334 w1335 w1336 w1337 w1338 w1339 w1340 w1341 w1342 w1343 w1344 w1345 w1346 w1347 w1348 w1349 w1350 w1351 w1352 w1353 w1354 w1355 w1356 w1357 w1358 w1359 w1360 w1361 w1362 w1363 w1364 w1365 w1366 w1367 w1368 w1369 w1370 w1371 w1372 w1373 w1374 w1375 w1376 w1377 w1378 w1379 w1380 w1381 w1382 w1383 w1384 w1385 w1386 w1387 w1388 w1389 w1390 w1391 w1392 w1393 w1394 w1395 w1396 w1397 w1398 w1399 w1400 w1401 w1402 w1403 w1404 w1405 w1406 w1407 w1408 w1409 w1410 w1411 w1412 w1413 w1414 w1415 w1416 w1417 w1418 w1419 w1420 w1421 w1422 w1423 w1424 w1425 w1426 w1427 w1428 w1429 w1430 w1431 w1432 w1433 w1434 w1435 w1436 w1437 w1438 w1439 w1440 w1441 w1442 w1443 w1444 w1445 w1446 w1447 w1448 w1449 w1450 w1451 w1452 w1453 w1454 w1455 w1456 w1457 w1458 w1459 w1460 w1461 w1462 w1463 w1464 w1465 w1466 w1467 w1468 w1469 w1470 w1471 w1472 w1473 w1474 w1475 w1476 w1477 w1478 w1479 w1480 w1481 w1482 w1483 w1484 w1485 w1486 w1487 w1488 w1489 w1490 w1491 w1492 w1493 w1494 w1495 w1496 w1497 w1498 w1499 w1500 w1501 w1502 w1503 w1504 w1505 w1506 w1507 w1508 w1509 w1510 w1511 w1512 w1513 w1514 w1515 w1516 w1517 w1518 w1519 w1520 w1521 w1522 w1523 w1524 w1525 w1526 w1527 w1528 w1529 w1530 w1531 w1532 w1533 w1534 w1535 w1536 w1537 w1538 w1539 w1540 w1541 w1542 w1543 w1544 w1545 w1546 w1547 w1548 w1549 w1550 w1551 w1552 w1553 w1554 w1555 w1556 w1557 w1558 w1559 w1560 w1561 w1562 w1563 w1564 w1565 w1566 w1567 w1568 w1569 w1570 w1571 w1572 w1573 w1574 w1575 w1576 w1577 w1578 w1579 w1580 w1581 w1582 w1583 w1584 w1585 w1586 w1587 w1588 w1589 w1590 w1591 w1592 w1593 w1594 w1595 w1596 w1597 w1598 w1599 w1600 w1601 w1602 w1603 w1604 w1605 w1606 w1607 w1608 w1609 w1610 w1611 w1612 w1613 w1614 w1615 w1616 w1617 w1618 w1619 w1620 w1621 w1622 w1623 w1624 w1625 w1626 w1627 w1628 w1629 w1630 w1631 w1632 w1633 w1634 w1635 w1636 w1637 w1638 w1639 w1640 w1641 w1642 w1643 w1644 w1645 w1646 w1647 w1648 w1649 w1650 w1651 w1652 w1653 w1654 w1655 w1656 w1657 w1658 w1659 w1660 w1661 w1662 w1663 w1664 w1665 w1666 w1667 w1668 w1669 w1670 w1671 w1672 w1673 w1674 w1675 w1676 w1677 w1678 w1679 w1680 w1681 w1682 w1683 w1684 w1685 w1686 w1687 w1688 w1689 w1690 w1691 w1692 w1693 w1694 w1695 w1696 w1697 w1698 w1699 w1700 w1701 w1702 w1703 w1704 w1705 w1706 w1707 w1708 w1709 w1710 w1711 w1712 w1713 w1714 w1715 w1716 w1717 w1718 w1719 w1720 w1721 w1722 w1723 w1724 w1725 w1726 w1727 w1728 w1729 w1730 w1731 w1732 w1733 w1734 w1735 w1736 w1737 w1738 w1739 w1740 w1741 w1742 w1743 w1744 w1745 w1746 w1747 w1748 w1749 w1750 w1751 w1752 w1753 w1754 w1755 w1756 w1757 w1758 w1759 w1760 w1761 w1762 w1763 w1764 w1765 w1766 w1767 w1768 w1769 w1770 w1771 w1772 w1773 w1774 w1775 w1776 w1777 w1778 w1779 w1780 w1781 w1782 w1783 w1784 w1785 w1786 w1787 w1788 w1789 w1790 w1791 w1792 w1793 w1794 w1795 w1796 w1797 w1798 w1799 w1800 w1801 w1802 w1803 w1804 w1805 w1806 w1807 w1808 w1809 w1810 w1811 w1812 w1813 w1814 w1815 w1816 w1817 w1818 w1819 w1820 w1821 w1822 w1823 w1824 w1825 w1826 w1827 w1828 w1829 w1830 w1831 w1832 w1833 w1834 w1835 w1836 w1837 w1838 w1839 w1840 w1841 w1842 w1843 w1844 w1845 w1846 w1847 w1848 w1849 w1850 w1851 w1852 w1853 w1854 w1855 w1856 w1857 w1858 w1859 w1860 w1861 w1862 w1863 w1864 w1865 w1866 w1867 w1868 w1869 w1870 w1871 w1872 w1873 w1874 w1875 w1876 w1877 w1878 w1879 w1880 w1881 w1882 w1883 w1884 w1885 w1886 w1887 w1888 w1889 w1890 w1891 w1892 w1893 w1894 w1895 w1896 w1897 w1898 w1899 w1900 w1901 w1902 w1903 w1904 w1905 w1906 w1907 w1908 w1909 w1910 w1911 w1912 w1913 w1914 w1915 w1916 w1917 w1918 w1919 w1920 w1921 w1922 w1923 w1924 w1925 w1926 w1927 w1928 w1929 w1930 w1931 w1932 w1933 w1934 w1935 w1936 w1937 w1938 w1939 w1940 w1941 w1942 w1943 w1944 w1945 w1946 w1947 w1948 w1949 w1950 w1951 w1952 w1953 w1954 w1955 w1956 w1957 w1958 w1959 w1960 w1961 w1962 w1963 w1964 w1965 w1966 w1967 w1968 w1969 w1970 w1971 w1972 w1973 w1974 w1975 w1976 w1977 w1978 w1979 w1980 w1981 w1982 w1983 w1984 w1985 w1986 w1987 w1988 w1989 w1990 w1991 w1992 w1993 w1994 w1995 w1996 w1997 w1998 w1999 w2000 w2001 w2002 w2003 w2004 w2005 w2006 w2007 w2008 w2009 w2010 w2011 w2012 w2013 w2014 w2015 w2016 w2017 w2018 w2019 w2020 w2021 w2022 w2023 w2024 w2025 w2026 w2027 w2028 w2029 w2030 w2031 w2032 w2033 w2034 w2035 w2036 w2037 w2038 w2039 w2040 w2041 w2042 w2043 w2044 w2045 w2046 w2047 w2048 w2049 w2050 w2051 w2052 w2053 w2054 w2055 w2056 w2057 w2058 w2059 w2060 w2061 w2062 w2063 w2064 w2065 w2066 w2067 w2068 w2069 w2070 w2071 w2072 w2073 w2074 w2075 w2076 w2077 w2078 w2079 w2080 w2081 w2082 w2083 w2084 w2085 w2086 w2087 w2088 w2089 w2090 w2091 w2092 w2093 w2094 w2095 w2096 w2097 w2098 w2099",
+    "candidate_id": "72d39328-a233-5ea6-835e-bbd01f3508a2",
+    "shingle_count": 2046,
+    "packed_shingles_sha256": "97152b54085469cd53796beea94ba7db35cc0166019cba1b52cbb5bc5efe91a5",
+    "shingles": null
+   }
+  },
+  {
+   "input": {
+    "bundle_id": "ascii_bundle",
+    "tool_name": "t",
+    "layer": 2,
+    "evaluated_text": "{\"arguments\":{\"b\":2,\"\\u00e9\":1},\"tool\":\"t\"}",
+    "steering": "Caf\u00e9 rule. Next.",
+    "statutory_anchors": [
+     "\u00a7 5 \u4e2d"
+    ],
+    "finding": null
+   },
+   "expected": {
+    "block_fingerprint": "cd59f3a2c38e73b6ab9a770be29064505b0187287e1c75d26028a01b0ab5f8fe",
+    "text_sha256": "b48b0dbea9c5941a28141a3b3e6c046d71addb38c298f591437cb34cc77e274a",
+    "argument_keys": [
+     "b",
+     "\u00e9"
+    ],
+    "anchor_or_finding": "\u00a7 5 \u4e2d",
+    "steering_stem": "caf rule.",
+    "steering": "Caf\u00e9 rule. Next.",
+    "statutory_anchors": [
+     "\u00a7 5 \u4e2d"
+    ],
+    "scrubbed_evaluated_text": "{\"arguments\":{\"b\":2,\"\\u00e9\":1},\"tool\":\"t\"}",
+    "candidate_id": "9e6282ac-1565-521d-8760-206a48eb5d86",
+    "shingle_count": 5,
+    "packed_shingles_sha256": "d21c50c65e9ede728d6f43017c254dd8bea46dc57ee4576306b83426f09f7469",
+    "shingles": [
+     "08282e8ff6436e97",
+     "0bb4ca9dd96f6257",
+     "6dd117d05b65a9f6",
+     "7180e5e42725112e",
+     "bbc1e2e435ee93dc"
+    ]
+   }
+  }
+ ],
+ "jaccard": [
+  {
+   "left": "move arm joint j1 velocity 0.6 payload limit exceeded stop now retry after clearing workcell zone inspection complete operator confirmed safe state resume normal operation sequence alpha beta gamma delta",
+   "right": "move arm joint j1 velocity 0.6 payload limit exceeded stop now retry after clearing workcell zone inspection complete operator confirmed safe state resume normal operation sequence alpha beta gamma delta",
+   "jaccard": 1.0,
+   "merges_at_default_threshold": true
+  },
+  {
+   "left": "move arm joint j1 velocity 0.6 payload limit exceeded stop now retry after clearing workcell zone inspection complete operator confirmed safe state resume normal operation sequence alpha beta gamma delta",
+   "right": "move arm joint j1 velocity 0.7 payload limit exceeded stop now retry after clearing workcell zone inspection complete operator confirmed safe state resume normal operation sequence alpha beta gamma delta",
+   "jaccard": 0.8064516129032258,
+   "merges_at_default_threshold": true
+  },
+  {
+   "left": "move arm joint j1 velocity 0.6 payload limit exceeded stop now retry after clearing workcell zone inspection complete operator confirmed safe state resume normal operation sequence alpha beta gamma delta",
+   "right": "move arm joint j1 velocity 0.7 payload limit exceeded stop now retry after clearing workcell area check complete operator confirmed safe state resume normal operation sequence x y gamma delta",
+   "jaccard": 0.4358974358974359,
+   "merges_at_default_threshold": false
+  },
+  {
+   "left": "",
+   "right": "",
+   "jaccard": 1.0,
+   "merges_at_default_threshold": true
+  },
+  {
+   "left": "a b c",
+   "right": "",
+   "jaccard": 0.0,
+   "merges_at_default_threshold": false
+  },
+  {
+   "left": "same words here now",
+   "right": "same words here now",
+   "jaccard": 1.0,
+   "merges_at_default_threshold": true
+  }
+ ],
+ "blake2b_digest8": [
+  {
+   "hex": "",
+   "digest8": "e4a6a0577479b2b4"
+  },
+  {
+   "hex": "03",
+   "digest8": "c2fb54d88374033e"
+  },
+  {
+   "hex": "030a",
+   "digest8": "60754f4acbbb9b92"
+  },
+  {
+   "hex": "030a11",
+   "digest8": "66dca9ec9fcd9a2c"
+  },
+  {
+   "hex": "030a11181f262d",
+   "digest8": "6e52806be059b635"
+  },
+  {
+   "hex": "030a11181f262d34",
+   "digest8": "77b60d9d3e1fe9c3"
+  },
+  {
+   "hex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5",
+   "digest8": "f6c405070404f407"
+  },
+  {
+   "hex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bc",
+   "digest8": "50010e85f822b04c"
+  },
+  {
+   "hex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3",
+   "digest8": "7f77731817ac8a3b"
+  },
+  {
+   "hex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e75",
+   "digest8": "5c7a95645fba062c"
+  },
+  {
+   "hex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c",
+   "digest8": "5a0875a570ceb2ae"
+  },
+  {
+   "hex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c83",
+   "digest8": "79f7ec8e27e1f993"
+  },
+  {
+   "hex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e35",
+   "digest8": "c2b595c8da64228e"
+  },
+  {
+   "hex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c",
+   "digest8": "a69d7b95318da7d8"
+  },
+  {
+   "hex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5",
+   "digest8": "0382ae4bfbfb3aa2"
+  },
+  {
+   "hex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc",
+   "digest8": "27cc63362e6b95a6"
+  },
+  {
+   "hex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc03",
+   "digest8": "553ab6c320fc7b98"
+  },
+  {
+   "hex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930",
+   "digest8": "f64b7f6931ef8d17"
+  },
+  {
+   "hex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d54",
+   "digest8": "d6399f3c69af9d7b"
+  }
+ ],
+ "python_json_dumps": [
+  {
+   "value": [
+    "b",
+    "t",
+    [],
+    "none",
+    ""
+   ],
+   "dumped": "[\"b\",\"t\",[],\"none\",\"\"]",
+   "sha256": "b50a0c2a8d5d0d896ba98fb6628275c1e4404ce30d11e1399901334b8c48b47b"
+  },
+  {
+   "value": [
+    "bundle",
+    "tool",
+    [
+     "a",
+     "b"
+    ],
+    "ISO 10218-1 5.4.2",
+    "reduce velocity below <num> m/s"
+   ],
+   "dumped": "[\"bundle\",\"tool\",[\"a\",\"b\"],\"ISO 10218-1 5.4.2\",\"reduce velocity below <num> m/s\"]",
+   "sha256": "4bdd21b9df47998ae31ec51be8d5b583ffa37d42fb7efbf51562c1b8d2f2e323"
+  },
+  {
+   "value": [
+    "caf\u00e9 \u4e2d",
+    "t",
+    [
+     "\u00e9"
+    ],
+    "\ud83d\ude00 smile",
+    "x"
+   ],
+   "dumped": "[\"caf\\u00e9 \\u4e2d\",\"t\",[\"\\u00e9\"],\"\\ud83d\\ude00 smile\",\"x\"]",
+   "sha256": "56900f9abcc551d27e3b8d8c0f5f18982c14d158610fc477a09ddf5508f6159a"
+  },
+  {
+   "value": [
+    "ctl \u0000\u0001\u001f \u007f \n \t \" \\ /",
+    "t",
+    [],
+    "n",
+    "s"
+   ],
+   "dumped": "[\"ctl \\u0000\\u0001\\u001f \\u007f \\n \\t \\\" \\\\ /\",\"t\",[],\"n\",\"s\"]",
+   "sha256": "ab916f0bfb18c2f91ce86df3192959c5519ff329e7a43da5675317d32ac9c75c"
+  },
+  {
+   "value": [
+    "lone \u2028 sep \u2029",
+    "t",
+    [],
+    "n",
+    "s"
+   ],
+   "dumped": "[\"lone \\u2028 sep \\u2029\",\"t\",[],\"n\",\"s\"]",
+   "sha256": "80972020ec220b19e2c2de701ec2ea6b92ff864ca787d38d87d87c9a2651a4ed"
+  }
+ ]
+}

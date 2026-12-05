@@ -11,6 +11,8 @@ from langgraph.types import Command
 from ramen_ai import RamenClient
 
 from ramen_foundry.core import RamenToolNode, ToolInvocation
+from ramen_foundry.core.block_capture import LOCAL_PREFLIGHT_CODE
+from ramen_foundry.core.block_store import BlockStore
 
 from ._security import validate_provider_configuration, validate_tool_registry
 
@@ -41,6 +43,12 @@ class GovernedToolAgent:
     blocks the call locally: the tool is not run, no evaluation request is made,
     and the string becomes ``governance_error``. An exception raised by
     ``_preflight`` also blocks the call (fail closed).
+
+    ``block_store`` (off by default) keeps each verified BLOCK verdict (layer 2) and each local
+    pre-flight hold (layer 1) as a deduplicated candidate for offline review. Both record the
+    scrubbed tool arguments, which for these templates can include personal and financial data;
+    pass ``block_store_arguments=False`` to keep argument names but not their values, and keep the
+    store on storage with matching access controls. A store failure never changes a verdict.
     """
 
     bundle_id: ClassVar[str] = ""
@@ -54,6 +62,8 @@ class GovernedToolAgent:
         tools: Mapping[str, BaseTool],
         provider_key: str | None = None,
         provider_name: str | None = None,
+        block_store: BlockStore | None = None,
+        block_store_arguments: bool = True,
     ) -> None:
         template_name = type(self).__name__
         if not self.bundle_id or not self.allowed_tool_names:
@@ -81,8 +91,16 @@ class GovernedToolAgent:
             provider_name=provider_name,
             # High-assurance template: always enforce, ignoring RAMEN_SHADOW_MODE.
             shadow_mode=False,
+            block_store=block_store,
+            block_store_arguments=block_store_arguments,
         )
         self._graph = self._build_graph()
+
+    @property
+    def block_store(self) -> BlockStore | None:
+        """Return the opt-in block candidate store, or ``None``."""
+
+        return self._guard.block_store
 
     @property
     def tool_names(self) -> tuple[str, ...]:
@@ -149,6 +167,11 @@ class GovernedToolAgent:
             reason = self._preflight(invocation)
         except Exception as error:  # noqa: BLE001
             reason = f"Local pre-flight check failed; tool was not executed: {error}"
+        else:
+            if reason is not None:
+                self._guard.record_local_hold(
+                    invocation.name, invocation.arguments, LOCAL_PREFLIGHT_CODE, reason
+                )
         if reason is None:
             try:
                 invocation = self._bind_invocation(invocation)

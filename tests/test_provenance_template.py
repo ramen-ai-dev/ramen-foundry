@@ -315,7 +315,7 @@ class ProvenanceHasNoForgeDependencyTests(unittest.TestCase):
             {
                 "self", "client", "tools", "token_required_record_types", "min_evidence",
                 "max_receipt_age_seconds", "public_keys", "allow_trial_receipts", "provider_key",
-                "provider_name",
+                "provider_name", "block_store", "block_store_arguments",
             },
         )
         for name in dir(provenance_module):

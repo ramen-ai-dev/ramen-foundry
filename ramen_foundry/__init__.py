@@ -12,6 +12,10 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
     from .core import (
         BaseEpisodicMemoryStore,
+        BlockObservation,
+        BlockRecorder,
+        BlockStore,
+        BlockStoreError,
         CorrectionExemplar,
         Ed25519TokenVerifier,
         EvidenceResult,
@@ -20,9 +24,14 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         RamenGovernedNode,
         RamenSteerNode,
         RamenToolNode,
+        RecordResult,
         RemoteForgeMemoryStore,
         SQLiteMemoryStore,
+        ScrubbingFilter,
+        SqliteBlockStore,
         ToolInvocation,
+        cloud_eligible,
+        cloud_problem,
     )
     from .templates import (
         AUTHORIZATION_GATE_BUNDLE_ID,
@@ -70,6 +79,10 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
 _CORE_NAMES = frozenset(
     (
         "BaseEpisodicMemoryStore",
+        "BlockObservation",
+        "BlockRecorder",
+        "BlockStore",
+        "BlockStoreError",
         "CorrectionExemplar",
         "Ed25519TokenVerifier",
         "EvidenceResult",
@@ -78,9 +91,14 @@ _CORE_NAMES = frozenset(
         "RamenGovernedNode",
         "RamenSteerNode",
         "RamenToolNode",
+        "RecordResult",
         "RemoteForgeMemoryStore",
         "SQLiteMemoryStore",
+        "ScrubbingFilter",
+        "SqliteBlockStore",
         "ToolInvocation",
+        "cloud_eligible",
+        "cloud_problem",
     )
 )
 _TRIAL_NAMES = frozenset(("TrialComplianceClient", "describe_trial_limit"))
@@ -135,6 +153,10 @@ __all__ = [
     "AuthorizationEvidence",
     "AuthorizationGateAgent",
     "BaseEpisodicMemoryStore",
+    "BlockObservation",
+    "BlockRecorder",
+    "BlockStore",
+    "BlockStoreError",
     "ClaimEvidence",
     "ClaimRequest",
     "CommercialLendingAgent",
@@ -169,6 +191,7 @@ __all__ = [
     "RamenSteerNode",
     "RamenToolNode",
     "ReceiptEvidenceVerifier",
+    "RecordResult",
     "RemoteForgeMemoryStore",
     "ResumeScreeningAgent",
     "ResumeScreeningRequest",
@@ -176,15 +199,19 @@ __all__ = [
     "SHIELD_CORE_IT_BUNDLE_ID",
     "SQLiteMemoryStore",
     "ScoutShieldAgent",
+    "ScrubbingFilter",
+    "SqliteBlockStore",
     "ToolInvocation",
     "TrialComplianceClient",
     "VendorExposure",
     "VerifiedReceipt",
+    "cloud_eligible",
+    "cloud_problem",
     "describe_trial_limit",
     "manipulation_payload_problem",
 ]
 
-__version__ = "0.2.9"
+__version__ = "0.3.0"
 
 
 def __getattr__(name: str) -> Any:

@@ -14,6 +14,7 @@ from ramen_foundry import (
     AuthorizationGateAgent,
     Ed25519TokenVerifier,
 )
+from ramen_foundry.core import ToolInvocation
 from tests.gate_fixtures import FakeClient, mint_token, public_key_hex, stub_tool
 
 NOW = 1_800_000_000.0
@@ -323,6 +324,177 @@ class AuthorizationGateAgentTests(unittest.TestCase):
     def test_only_declared_tools_may_be_registered(self) -> None:
         with self.assertRaises(ValueError):
             AuthorizationGateAgent(client=self.client, tools={"dispatch_wire": self.tools["release_payment"]})  # type: ignore[arg-type]
+
+
+def _roomy(amount: float, **overrides: Any) -> dict[str, Any]:
+    """A request with very large limits, so only the arithmetic under test can block it."""
+    evidence = _evidence(amount_usd=amount, approvals=[], **overrides)
+    evidence["platform_limits"] = {**evidence["platform_limits"], "per_order_usd": 1e18,
+                                   "per_vendor_cumulative_usd": 1e18, "dual_approval_threshold_usd": 1e18}
+    evidence["erp_clearance"] = {**evidence["erp_clearance"], "balance_usd": 1e18}
+    evidence["vendor_exposure"] = {**evidence["vendor_exposure"], "open_pending_paid_usd": 0}
+    return evidence
+
+
+class AuthorizationExactArithmeticTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.executions: list[dict[str, Any]] = []
+        self.tools = {n: stub_tool(n, self.executions) for n in ("approve_expenditure", "release_payment")}
+        self.client = FakeClient()
+        self.agent = AuthorizationGateAgent(client=self.client, tools=self.tools)  # type: ignore[arg-type]
+
+    def _run(self, payload: dict[str, Any], tool: str = "release_payment") -> Any:
+        self.client.calls.clear()
+        self.executions.clear()
+        return self.agent.execute(tool, payload)
+
+    def _blocked(self, payload: dict[str, Any], fragment: str, tool: str = "release_payment") -> str:
+        reason = str(self._run(payload, tool).update["governance_error"])
+        self.assertIn(fragment, reason)
+        self.assertEqual(self.client.calls, [])
+        self.assertEqual(self.executions, [])
+        return reason
+
+    def _reaches_backend(self, payload: dict[str, Any], tool: str = "release_payment") -> None:
+        self.assertIsNone(self._run(payload, tool).update["governance_error"])
+        self.assertEqual(len(self.client.calls), 1)
+
+    # -- exact decimal arithmetic ----------------------------------------------------------
+
+    def test_the_vendor_cap_is_compared_in_exact_decimals(self) -> None:
+        self.assertFalse(0.1 + 0.2 <= 0.3)  # binary floating point would block this payment
+        at_cap = _roomy(0.2)
+        at_cap["vendor_exposure"]["open_pending_paid_usd"] = 0.1
+        at_cap["platform_limits"]["per_vendor_cumulative_usd"] = 0.3
+        self._reaches_backend(at_cap)
+        over = copy.deepcopy(at_cap)
+        over["platform_limits"]["per_vendor_cumulative_usd"] = 0.29
+        self._blocked(over, "cumulative vendor exposure")
+
+    def test_the_vendor_cap_holds_where_floats_lose_the_unit(self) -> None:
+        self.assertTrue(1e16 + 1 <= 1e16)  # a float sum would let this through
+        payload = _roomy(1.0)
+        payload["vendor_exposure"]["open_pending_paid_usd"] = 1e16
+        payload["platform_limits"]["per_vendor_cumulative_usd"] = 1e16
+        self._blocked(payload, "cumulative vendor exposure")
+        payload["vendor_exposure"]["open_pending_paid_usd"] = 1e16 - 2
+        self._reaches_backend(payload)
+
+    def test_single_amount_comparisons_are_unchanged_at_the_boundaries(self) -> None:
+        self._reaches_backend(_evidence(amount_usd=14_000.0))  # exactly the balance
+        self._blocked(_evidence(amount_usd=14_000.01), "clearance balance")
+        self._reaches_backend(_dual(25_000.0, "a1", "a2", threshold=25_000))  # at the threshold, two approvers
+        self._blocked(_dual(25_000.0, "a1", threshold=25_000), "Dual control requires")
+
+    # -- optional split-invoice declaration ------------------------------------------------
+
+    def test_omitting_the_invoice_fields_changes_nothing(self) -> None:
+        plain = _evidence()
+        self.assertNotIn("invoice_total_usd", plain)
+        self._reaches_backend(plain)
+        same = _evidence(invoice_total_usd=9_000.0, tranche_count=1)
+        self._reaches_backend(same)
+        self.assertEqual(json.loads(self.client.calls[0][0])["arguments"]["invoice_total_usd"], 9_000.0)
+
+    def test_inconsistent_declarations_are_blocked_with_static_messages(self) -> None:
+        cases = {
+            "invoice below the payment": (_evidence(invoice_total_usd=8_999.99), "invoice total is below the payment"),
+            "several tranches, no total": (_evidence(tranche_count=3), "must declare its invoice total"),
+            "one tranche, larger total": (
+                _evidence(invoice_total_usd=12_000.0, tranche_count=1), "must equal its invoice total"),
+        }
+        for name, (payload, fragment) in cases.items():
+            with self.subTest(name):
+                reason = self._blocked(payload, fragment)
+                self.assertNotIn("9000", reason)
+                self.assertNotIn("12,000", reason)
+
+    def test_one_tranche_with_a_matching_total_is_allowed(self) -> None:
+        self._reaches_backend(_evidence(tranche_count=1))
+        self._reaches_backend(_evidence(invoice_total_usd=9_000.0, tranche_count=1))
+
+    def test_the_per_order_limit_applies_to_the_whole_invoice(self) -> None:
+        def invoice(total: float) -> dict[str, Any]:
+            payload = _evidence(invoice_total_usd=total, tranche_count=4)
+            payload["erp_clearance"] = {**payload["erp_clearance"], "balance_usd": 99_000}
+            return payload
+
+        reason = self._blocked(invoice(40_000.0), "invoice total exceeds the platform per-order limit")
+        self.assertNotIn("40,000", reason)
+        self.assertNotIn("40000", reason)
+        self._reaches_backend(invoice(30_000.0))  # exactly the limit
+        self._blocked(invoice(30_000.01), "invoice total exceeds the platform per-order limit")
+
+    def test_the_erp_balance_applies_to_the_whole_invoice(self) -> None:
+        self._blocked(_evidence(invoice_total_usd=14_000.01, tranche_count=2), "invoice total exceeds the remaining ERP clearance balance")
+        self._reaches_backend(_evidence(invoice_total_usd=14_000.0, tranche_count=2))
+
+    def test_the_dual_approval_threshold_applies_to_the_whole_invoice(self) -> None:
+        base = _dual(9_000.0, "a1", "a2", threshold=50_000)
+        base["approvals"] = []
+        split = {**base, "invoice_total_usd": 60_000.0, "tranche_count": 7}
+        self._blocked(split, "Dual control requires")
+        self._reaches_backend({**base, "invoice_total_usd": 49_999.99, "tranche_count": 7})  # under the threshold
+        self._reaches_backend({**base, "invoice_total_usd": 50_000.0, "tranche_count": 7, "approvals": [
+            _approval("a1", 9_000.0), _approval("a2", 9_000.0)]})  # at the threshold with two approvers
+        self._blocked({**split, "approvals": [_approval("a1", 9_000.0)]}, "Dual control requires")
+        self._blocked({**split, "approvals": [_approval("a1", 9_000.0), _approval("a1", 9_000.0)]}, "distinct approvers")
+        self._blocked({**split, "approvals": [_approval("emp-1", 9_000.0), _approval("a2", 9_000.0)]}, "independent of the requester")
+
+    def test_approvals_stay_bound_to_the_payment_amount(self) -> None:
+        base = _dual(9_000.0, "a1", "a2", threshold=50_000)
+        split = {**base, "invoice_total_usd": 60_000.0, "tranche_count": 7}
+        self._reaches_backend(split)  # approvals bound to 9,000, the payment
+        bound_to_invoice = {**split, "approvals": [_approval("a1", 60_000.0), _approval("a2", 60_000.0)]}
+        self._blocked(bound_to_invoice, "not bound")
+
+    def test_invoice_arithmetic_is_exact_decimal(self) -> None:
+        payload = _evidence(amount_usd=0.2, invoice_total_usd=0.3, tranche_count=2)
+        payload["platform_limits"] = {**payload["platform_limits"], "per_order_usd": 0.3}
+        self._reaches_backend(payload)  # 0.3 is exactly the limit
+        payload["platform_limits"]["per_order_usd"] = 0.29
+        self._blocked(payload, "invoice total exceeds the platform per-order limit")
+
+    def test_malformed_invoice_fields_are_blocked_as_incomplete_evidence(self) -> None:
+        bad = {
+            "zero total": {"invoice_total_usd": 0},
+            "negative total": {"invoice_total_usd": -5.0},
+            "nan total": {"invoice_total_usd": float("nan")},
+            "bool total": {"invoice_total_usd": True},
+            "string total": {"invoice_total_usd": "40000"},
+            "zero tranches": {"tranche_count": 0},
+            "bool tranches": {"tranche_count": True},
+            "fractional tranches": {"tranche_count": 1.5},
+            "string tranches": {"tranche_count": "2"},
+        }
+        for name, extra in bad.items():
+            with self.subTest(name):
+                reason = self._blocked(_evidence(**extra), "incomplete or malformed")
+                self.assertNotIn("40000", reason)
+
+    def test_both_tools_apply_the_invoice_checks(self) -> None:
+        for tool in ("approve_expenditure", "release_payment"):
+            with self.subTest(tool):
+                self._blocked(_evidence(invoice_total_usd=40_000.0, tranche_count=4), "per-order limit", tool)
+
+    def test_the_compiled_graph_applies_the_same_checks(self) -> None:
+        state = self.agent.invoke({"messages": [], "tool_invocation": {
+            "name": "release_payment", "arguments": _evidence(invoice_total_usd=40_000.0, tranche_count=4),
+            "tool_call_id": "g1"}})
+        self.assertIn("per-order limit", state["governance_error"])
+        self.assertEqual(self.client.calls, [])
+
+    def test_the_invoice_checks_stay_well_under_a_millisecond(self) -> None:
+        import statistics
+        import time
+        payload = _dual(9_000.0, "a1", "a2", threshold=50_000)
+        payload.update(invoice_total_usd=60_000.0, tranche_count=7)
+        timings = []
+        for _ in range(200):
+            started = time.perf_counter()
+            self.agent._preflight(ToolInvocation(name="release_payment", arguments=payload, tool_call_id="t"))
+            timings.append((time.perf_counter() - started) * 1000)
+        self.assertLess(statistics.median(timings), 1.0)
 
 
 if __name__ == "__main__":

@@ -192,6 +192,17 @@ output is never returned or written.
 | `context` | `dict[str, str]` | Additional audit metadata. |
 | `base_url` | `str` | ramen ai API base URL. |
 | `timeout` | `float` | HTTP timeout in seconds. |
+| `require_verified_receipt` | `bool` | Default `True`: raise `FiltrationError` on any verdict whose receipt is not verified evidence of that verdict for the exact row (see below). `False` only records `receipt_verified` in `audit_log`. |
+| `public_keys` | `Mapping[str, str] \| None` | Override the pinned production receipt keys. Tests only. |
+
+### Receipt verification
+
+With `require_verified_receipt=True` (the default) every evaluated row must come back with a receipt that is verified evidence of its verdict, or `filter_dataframe` raises `FiltrationError` (`ramen-ai receipt was not verified for row position N: <reason>`) and returns or writes nothing. Both checks must pass for allowed and blocked rows alike:
+
+1. the client reports `receipt_verified` as true (the owned keyed `RamenClient` is also built with `require_verified_receipt`, so the SDK raises first);
+2. the signed bytes are checked again here: the Ed25519 signature verifies under a pinned key, the signed `payload_hash` equals the SHA-256 of the row exactly as it was evaluated, and the signed verdict equals the response's `allowed`.
+
+So an unverified `ALLOW` cannot survive `strict_exclusion`, a replayed `BLOCK` receipt cannot release a row, and an unverified verdict cannot reach the healing callback. The reason names the check that failed and never contains row values. Earlier releases copied `receipt_verified` into `audit_log` and acted on nothing; pass `require_verified_receipt=False` to keep that behaviour.
 
 ### Keyless trial
 
