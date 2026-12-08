@@ -1,10 +1,12 @@
-"""Governed payment and vault controls: a spend ledger, a ledger-backed payment gate and a pre-sign vault guard.
+"""Governed payment, claims and vault controls: spend and claims ledgers, ledger-backed gates and a pre-sign vault guard.
 
 Public names load on first access (PEP 562). ``import ramen_foundry.fintech`` and the standard-library
-modules (``models``, ``ledger``, ``sqlite_ledger``, ``journal``, ``evidence``) do not import LangGraph.
-``LedgerSpendGate`` and ``PreSignVaultGuard`` load it when you ask for them.
+modules (``models``, ``ledger``, ``sqlite_ledger``, ``claims_models``, ``claims_ledger``,
+``sqlite_claims_ledger``, ``journal``, ``evidence``, ``claims_evidence``, ``holds``) do not import LangGraph.
+``LedgerSpendGate``, ``ClaimsAdjudicationGate`` and ``PreSignVaultGuard`` load it when you ask for them.
 
-Everything is configured by the caller: limits, clearances, vendors, approvals, allowlists and signers.
+Everything is configured by the caller: limits, clearances, vendors, approvals, policies, schedules, allowlists,
+exclusion rules, signers and settlement sinks.
 The package carries no scenario, vendor name, account number or dollar cap.
 """
 from __future__ import annotations
@@ -13,7 +15,27 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
-    from .evidence import Hold, HydrationPolicy
+    from .claims_gate import (
+        ClaimDecision,
+        ClaimsAdjudicationGate,
+        ClaimSettlementSink,
+        SettleRequest,
+        SettlementIndeterminate,
+        SettlementResult,
+    )
+    from .claims_ledger import ClaimsLedger
+    from .claims_models import (
+        ClaimAdjudicationRequest,
+        ClaimRecord,
+        ClaimsSnapshot,
+        EndorsementRecord,
+        InspectionRecord,
+        PolicyRecord,
+        UnitBlockRecord,
+        parse_claim_request,
+    )
+    from .evidence import HydrationPolicy
+    from .holds import Hold
     from .journal import (
         DecisionJournal,
         JournalError,
@@ -34,6 +56,7 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         parse_payment_request,
     )
     from .spend_gate import GateDecision, LedgerSpendGate, PaymentSigner, SignerIndeterminate, SignerResult, SignRequest
+    from .sqlite_claims_ledger import SqliteClaimsLedger
     from .sqlite_ledger import SqliteSpendLedger
     from .vault_guard import (
         AllowlistCheck,
@@ -50,12 +73,21 @@ _SOURCES: dict[str, str] = {
     "AllowlistCheck": ".vault_guard",
     "ApprovalRecord": ".models",
     "ApprovalUnavailable": ".ledger",
+    "ClaimAdjudicationRequest": ".claims_models",
+    "ClaimDecision": ".claims_gate",
+    "ClaimRecord": ".claims_models",
+    "ClaimSettlementSink": ".claims_gate",
+    "ClaimsAdjudicationGate": ".claims_gate",
+    "ClaimsLedger": ".claims_ledger",
+    "ClaimsSnapshot": ".claims_models",
     "ClearanceRecord": ".models",
     "DecisionJournal": ".journal",
     "DuplicateRequest": ".ledger",
+    "EndorsementRecord": ".claims_models",
     "GateDecision": ".spend_gate",
-    "Hold": ".evidence",
+    "Hold": ".holds",
     "HydrationPolicy": ".evidence",
+    "InspectionRecord": ".claims_models",
     "JournalError": ".journal",
     "JournalVerification": ".journal",
     "JsonlDecisionJournal": ".journal",
@@ -68,18 +100,25 @@ _SOURCES: dict[str, str] = {
     "PaymentRequest": ".models",
     "PaymentSigner": ".spend_gate",
     "PolicyCheck": ".vault_guard",
+    "PolicyRecord": ".claims_models",
     "PreSignVaultGuard": ".vault_guard",
+    "SettleRequest": ".claims_gate",
+    "SettlementIndeterminate": ".claims_gate",
+    "SettlementResult": ".claims_gate",
     "SignRequest": ".spend_gate",
     "SignerIndeterminate": ".spend_gate",
     "SignerResult": ".spend_gate",
     "SpendLedger": ".ledger",
+    "SqliteClaimsLedger": ".sqlite_claims_ledger",
     "SqliteSpendLedger": ".sqlite_ledger",
     "StaleSnapshot": ".ledger",
+    "UnitBlockRecord": ".claims_models",
     "VaultAuthorization": ".vault_guard",
     "VaultDecision": ".vault_guard",
     "VaultExecutor": ".vault_guard",
     "VaultRequest": ".vault_guard",
     "VendorRecord": ".models",
+    "parse_claim_request": ".claims_models",
     "parse_payment_request": ".models",
     "parse_vault_request": ".vault_guard",
     "verify_journal": ".journal",

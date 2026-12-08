@@ -182,3 +182,32 @@ def test_the_fintech_package_ships_in_the_wheel_and_the_demo_does_not() -> None:
     assert (ROOT / "ramen_foundry" / "fintech" / "__init__.py").is_file()
     assert (ROOT / "examples" / "presign_ledger_gate_demo.py").is_file()
     assert not list((ROOT / "ramen_foundry").rglob("presign_ledger_gate_demo*"))
+
+
+def test_the_claims_ledger_and_models_do_not_import_langgraph() -> None:
+    result = run_python(
+        """
+        import sys
+        import ramen_foundry
+        from ramen_foundry import SqliteClaimsLedger, ClaimsLedger, verify_journal
+        from ramen_foundry.fintech import parse_claim_request, ClaimsSnapshot, Hold
+        import ramen_foundry.fintech.sqlite_claims_ledger, ramen_foundry.fintech.claims_models, ramen_foundry.fintech.claims_ledger
+        import ramen_foundry.fintech.claims_evidence, ramen_foundry.fintech.holds, ramen_foundry.fintech._sqlite
+        loaded = [
+            m for m in ("langgraph", "langchain_core", "ramen_foundry.templates", "ramen_foundry.core.langgraph_nodes",
+                        "ramen_foundry.fintech.claims_gate", "ramen_foundry.fintech._engine", "ramen_foundry.fintech._dispatch")
+            if m in sys.modules
+        ]
+        assert not loaded, loaded
+        from ramen_foundry import ClaimsAdjudicationGate  # the gate loads LangGraph on request
+        assert "langgraph" in sys.modules and ClaimsAdjudicationGate.__name__ == "ClaimsAdjudicationGate"
+        """
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_claim_tool_names_match_the_eligibility_template() -> None:
+    from ramen_foundry.fintech.claims_models import CLAIM_TOOLS
+    from ramen_foundry.templates.eligibility import ELIGIBILITY_GATE_TOOL_NAMES
+
+    assert set(CLAIM_TOOLS) == set(ELIGIBILITY_GATE_TOOL_NAMES)

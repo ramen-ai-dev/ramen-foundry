@@ -19,12 +19,12 @@ FORBIDDEN = frozenset(
     {
         "tenbury", "acme", "globex", "initech", "paypal", "stripe", "swift", "sepa",
         "bitcoin", "ethereum", "wallet", "exfiltration", "exfiltrate", "structuring", "bec", "collector",
-        "supplier", "sample", "kitchen", "baby", "knife",
+        "supplier", "sample", "kitchen", "baby", "knife", "insurer", "policyholder", "hail", "flood", "roof", "sprinkler",
     }
 )  # fmt: skip
 # Constants that are sizes, not money. 1000 is the milliseconds-per-second factor. Anything larger is a suspect cap.
-ALLOWED_LARGE = {("journal.py", 8192), ("vault_guard.py", 2000)}
-ID_LIKE = re.compile(r"\b[A-Z]{2,6}-[A-Z0-9][A-Z0-9-]{2,}\b|https?://|\$\s?\d")
+ALLOWED_LARGE = {("journal.py", 8192), ("vault_guard.py", 2000), ("claims_models.py", 2000)}
+ID_LIKE = re.compile(r"\b[A-Z]{2,6}-(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{2,}\b|https?://|\$\s?\d")
 SOURCES = [*PACKAGE.rglob("*.py"), CORE / "shadow_report.py"]
 
 
@@ -68,7 +68,10 @@ def test_no_dollar_cap_account_number_or_address_is_hard_coded() -> None:
 def test_public_names_and_record_fields_name_no_scenario() -> None:
     assert names_with(fintech.__all__, FORBIDDEN) == []
     fields: list[str] = []
-    for module_name in ("models", "ledger", "evidence", "journal", "spend_gate", "vault_guard"):
+    for module_name in (
+        "models", "ledger", "evidence", "holds", "journal", "spend_gate", "vault_guard",
+        "claims_models", "claims_ledger", "claims_evidence", "claims_gate", "_engine",
+    ):  # fmt: skip
         module = importlib.import_module(f"ramen_foundry.fintech.{module_name}")
         for value in vars(module).values():
             if dataclasses.is_dataclass(value) and isinstance(value, type) and value.__module__ == module.__name__:

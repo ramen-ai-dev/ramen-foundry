@@ -13,17 +13,13 @@ from typing import Any
 from ramen_foundry.core.block_store import normalize_timestamp, utc_timestamp
 
 from ._money import exact_float
+from .holds import AMOUNT_NOT_REPRESENTABLE, Hold, state_hold
 from .models import ApprovalRecord, ClearanceRecord, LedgerSnapshot, PaymentRequest, normalize_key
 
-DUPLICATE_REQUEST = "DUPLICATE_REQUEST"
-LEDGER_NOT_SEEDED = "LEDGER_NOT_SEEDED"
-LEDGER_STALE = "LEDGER_STALE"
 UNKNOWN_PAYEE = "UNKNOWN_PAYEE"
 NO_LIMITS = "NO_LIMITS"
 NO_CLEARANCE = "NO_CLEARANCE"
 AMBIGUOUS_CLEARANCE = "AMBIGUOUS_CLEARANCE"
-AMOUNT_NOT_REPRESENTABLE = "AMOUNT_NOT_REPRESENTABLE"
-INVALID_REQUEST = "INVALID_REQUEST"
 VENDOR_ACCOUNT_MISMATCH = "VENDOR_ACCOUNT_MISMATCH"
 VENDOR_NOT_ACTIVE = "VENDOR_NOT_ACTIVE"
 APPROVAL_UNKNOWN = "APPROVAL_UNKNOWN"
@@ -31,21 +27,6 @@ APPROVAL_ALREADY_USED = "APPROVAL_ALREADY_USED"
 APPROVAL_EXPIRED = "APPROVAL_EXPIRED"
 APPROVAL_REQUEST_MISMATCH = "APPROVAL_REQUEST_MISMATCH"
 
-# Holds about the ledger's own state or a missing record. They stay blocks in shadow mode: the gate
-# cannot account for a payment it has no record to account against.
-NON_OVERRIDABLE_HOLDS = frozenset(
-    {
-        INVALID_REQUEST,
-        DUPLICATE_REQUEST,
-        LEDGER_NOT_SEEDED,
-        LEDGER_STALE,
-        UNKNOWN_PAYEE,
-        NO_LIMITS,
-        NO_CLEARANCE,
-        AMBIGUOUS_CLEARANCE,
-        AMOUNT_NOT_REPRESENTABLE,
-    }
-)
 LOCAL_RELEASE_TOOL = "release_payment"
 
 
@@ -58,18 +39,6 @@ class HydrationPolicy:
     ledger_label: str = "spend ledger"
     max_ledger_age: timedelta | None = None
     require_synced: bool = True
-
-
-@dataclass(frozen=True)
-class Hold:
-    """A Layer 1 decision made from ledger facts alone. ``detail`` is fixed text and never echoes values."""
-
-    code: str
-    detail: str
-
-    @property
-    def overridable(self) -> bool:
-        return self.code not in NON_OVERRIDABLE_HOLDS
 
 
 @dataclass(frozen=True)
@@ -103,23 +72,24 @@ def _approval_hold(request: PaymentRequest, approval: ApprovalRecord, now: str) 
 
 def hydrate(request: PaymentRequest, snapshot: LedgerSnapshot, policy: HydrationPolicy, now: datetime) -> Hydrated:
     """Check the snapshot and build the evidence. The first failing check decides the hold."""
-    if snapshot.duplicate_request:
-        return Hydrated(None, Hold(DUPLICATE_REQUEST, "A payment with this request id is already recorded."))
-    if policy.require_synced and snapshot.synced_through is None:
-        return Hydrated(None, Hold(LEDGER_NOT_SEEDED, "The spend ledger has not been marked as loaded from the system of record."))
-    if policy.max_ledger_age is not None and snapshot.synced_through is not None:
-        age = now - datetime.fromisoformat(snapshot.synced_through)
-        if age > policy.max_ledger_age:
-            return Hydrated(None, Hold(LEDGER_STALE, "The spend ledger was last loaded longer ago than the allowed age."))
+    state = state_hold(
+        duplicate_request=snapshot.duplicate_request,
+        synced_through=snapshot.synced_through,
+        require_synced=policy.require_synced,
+        max_ledger_age=policy.max_ledger_age,
+        now=now,
+    )
+    if state is not None:
+        return Hydrated(None, state)
     if not snapshot.vendors:
-        return Hydrated(None, Hold(UNKNOWN_PAYEE, "The payee has no vendor master record."))
+        return Hydrated(None, Hold(UNKNOWN_PAYEE, "The payee has no vendor master record.", final=True))
     if snapshot.limits is None:
-        return Hydrated(None, Hold(NO_LIMITS, "No platform spend limits are recorded for this spend."))
+        return Hydrated(None, Hold(NO_LIMITS, "No platform spend limits are recorded for this spend.", final=True))
     if not snapshot.clearances:
-        return Hydrated(None, Hold(NO_CLEARANCE, "No ERP budget clearance is recorded for this cost center, period and category."))
+        return Hydrated(None, Hold(NO_CLEARANCE, "No ERP budget clearance is recorded for this cost center, period and category.", final=True))
     clearance = _choose_clearance(snapshot.clearances)
     if clearance is None:
-        return Hydrated(None, Hold(AMBIGUOUS_CLEARANCE, "More than one ERP budget clearance matches this spend."))
+        return Hydrated(None, Hold(AMBIGUOUS_CLEARANCE, "More than one ERP budget clearance matches this spend.", final=True))
     limits = snapshot.limits
     group = snapshot.vendor_group or request.payee
     basis_total = snapshot.invoice_prior_usd + request.amount_usd
@@ -140,7 +110,7 @@ def hydrate(request: PaymentRequest, snapshot: LedgerSnapshot, policy: Hydration
         }
         bound = [exact_float(item.bound_amount_usd) for item in snapshot.approvals]
     except ValueError:
-        return Hydrated(None, Hold(AMOUNT_NOT_REPRESENTABLE, "A ledger figure cannot be represented exactly in the evidence."))
+        return Hydrated(None, Hold(AMOUNT_NOT_REPRESENTABLE, "A ledger figure cannot be represented exactly in the evidence.", final=True))
     clearance_id = clearance.clearance_id
     # Policy holds: the ledger is complete, the request breaks a rule the ledger can decide alone.
     if not any(item.payee_account == request.payee_account.strip() for item in snapshot.vendors):

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -27,7 +28,7 @@ from ramen_foundry.core.receipts import (
     signed_allow_problem,
     signed_verdict_problem,
 )
-from ramen_foundry.templates.authorization import AuthorizationGateAgent
+from ramen_foundry.templates._base import GovernedToolAgent
 
 from .journal import canonical_json
 
@@ -64,17 +65,22 @@ class VerdictCapture:
 
 
 class Marker:
-    """A no-op tool that records, per thread, whether the node released it."""
+    """No-op tools that record, per thread, whether the node released one of them."""
 
-    def __init__(self, name: str) -> None:
-        self.name = name
+    def __init__(self, *names: str) -> None:
+        if not names:
+            raise ValueError("a marker needs at least one tool name")
+        self.names = tuple(names)
         self._local = threading.local()
-        self.tool = StructuredTool.from_function(
-            func=self._run,
-            name=name,
-            description="Marks a verified authorization. It performs no action.",
-            args_schema=create_model(f"{name}_marker_arguments", __config__=ConfigDict(extra="allow")),
-        )
+        self.tools: dict[str, StructuredTool] = {
+            name: StructuredTool.from_function(
+                func=self._run,
+                name=name,
+                description="Marks a verified authorization. It performs no action.",
+                args_schema=create_model(f"{name}_marker_arguments", __config__=ConfigDict(extra="allow")),
+            )
+            for name in names
+        }
 
     def _run(self, **_: Any) -> str:
         self._local.ran = True
@@ -88,34 +94,60 @@ class Marker:
         return bool(getattr(self._local, "ran", False))
 
 
-class CapturingAuthorizationAgent(AuthorizationGateAgent):
-    """``AuthorizationGateAgent`` that remembers why its own Stage 1 held a call, per thread.
+_CAPTURING: dict[type, type] = {}
 
-    It overrides only the documented ``_preflight`` hook and returns exactly what the base returns, so the
-    Stage 1 behaviour is the 0.3.0 behaviour. The capture is what tells a local hold apart from an
-    unavailable evaluation without reading error text.
+
+def capturing(base: type[GovernedToolAgent]) -> type[Any]:
+    """Subclass a 0.3.0 ``GovernedToolAgent`` so its own Stage 1 reason is remembered per thread.
+
+    The subclass overrides only the documented ``_preflight`` hook and returns exactly what the base
+    returns, so Stage 1 behaviour is the 0.3.0 behaviour. The captured reason tells a local hold apart from
+    an unavailable evaluation without reading error text. ``begin()`` clears it and ``captured_reason``
+    reads it.
     """
+    cached = _CAPTURING.get(base)
+    if cached is not None:
+        return cached
 
-    def __init__(self, **options: Any) -> None:
-        self._captured = threading.local()
-        super().__init__(**options)
+    class Capturing(base):  # type: ignore[valid-type, misc]
+        def __init__(self, **options: Any) -> None:
+            self._captured = threading.local()
+            super().__init__(**options)
 
-    def begin(self) -> None:
-        self._captured.reason = None
+        def begin(self) -> None:
+            self._captured.reason = None
 
-    @property
-    def captured_reason(self) -> str | None:
-        return getattr(self._captured, "reason", None)
+        @property
+        def captured_reason(self) -> str | None:
+            return getattr(self._captured, "reason", None)  # type: ignore[no-any-return]
 
-    def _preflight(self, invocation: Any) -> str | None:
-        self._captured.reason = None
-        try:
-            reason = super()._preflight(invocation)
-        except Exception as error:
-            self._captured.reason = f"Local pre-flight check failed: {type(error).__name__}"
-            raise
-        self._captured.reason = reason
-        return reason
+        def _preflight(self, invocation: Any) -> str | None:
+            self._captured.reason = None
+            try:
+                reason = super()._preflight(invocation)
+            except Exception as error:
+                self._captured.reason = f"Local pre-flight check failed: {type(error).__name__}"
+                raise
+            self._captured.reason = reason
+            return reason  # type: ignore[no-any-return]
+
+    Capturing.__name__ = Capturing.__qualname__ = f"Capturing{base.__name__}"
+    _CAPTURING[base] = Capturing
+    return Capturing
+
+
+_QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def static_steering(reason: str) -> str:
+    """The reusable form of a Stage 1 message: quoted values become ``'…'`` and numbers become ``#``.
+
+    0.3.0 Stage 1 messages are fixed policy text, but some name an approver id, a threshold or a field
+    value. Masking keeps the message readable as a steering directive and keeps each distinct reason a
+    distinct class, without carrying a value into the block store or a report.
+    """
+    return _NUMBER.sub("#", _QUOTED.sub("'…'", reason)).strip()
 
 
 @dataclass(frozen=True)

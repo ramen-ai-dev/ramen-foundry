@@ -125,3 +125,104 @@ def test_a_path_opens_an_existing_store_and_never_creates_one(tmp_path: Path) ->
 def test_the_same_inputs_render_the_same_report(tmp_path: Path) -> None:
     store = fill(tmp_path / "b.db")
     assert render_shadow_report(store, now=NOW).markdown == render_shadow_report(store, now=NOW).markdown
+
+
+# -- polish: wording, glued words, compact anchors --------------------------------------------
+def test_counts_use_the_singular_for_one(tmp_path: Path) -> None:
+    store = SqliteBlockStore(tmp_path / "one.db")
+    store.record(live("RULE-A")[0])
+    report = render_shadow_report(store, now=NOW)
+    assert "Layer 2 live blocks: 1 occurrence in 1 class\n" in report.markdown
+    assert "Layer 1 local holds: 0 occurrences in 0 classes\n" in report.markdown
+    two = render_shadow_report(fill(tmp_path / "b.db"), now=NOW)
+    assert "Layer 2 live blocks: 4 occurrences in 2 classes\n" in two.markdown
+    assert "Layer 1 local holds: 1 occurrence in 1 class\n" in two.markdown
+    assert "1 occurrences" not in two.markdown and "1 classes" not in two.markdown
+
+
+@pytest.mark.parametrize(
+    "separator",
+    ["\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00a0", "\t", "\n", "\r\n", "\x07", "\u2028", "\u3000"],
+)
+def test_words_never_glue_around_invisible_or_unusual_separators(tmp_path: Path, separator: str) -> None:
+    store = SqliteBlockStore(tmp_path / "g.db")
+    store.record(live("RULE-A", steering=f"The payee account does not match the vendor{separator}master record. Restrict{separator}tool access.")[0])
+    report = render_shadow_report(store, now=NOW)
+    cell = report.data["top_findings"][0]["steering_directive"]
+    assert cell == "The payee account does not match the vendor master record. Restrict tool access."
+    assert "vendor master record" in report.markdown and "vendormaster" not in report.markdown and "Restricttool" not in report.markdown
+
+
+def test_a_soft_hyphen_is_dropped_and_compatibility_forms_are_folded(tmp_path: Path) -> None:
+    store = SqliteBlockStore(tmp_path / "s.db")
+    store.record(live("RULE-A", steering="ex\u00adample \uff21\uff22 \u2460")[0])  # soft hyphen, full-width AB, circled one
+    assert render_shadow_report(store, now=NOW).data["top_findings"][0]["steering_directive"] == "example AB 1"
+
+
+def test_a_layer_one_hold_shows_its_steering_directive(tmp_path: Path) -> None:
+    store = SqliteBlockStore(tmp_path / "l1.db")
+    store.record(
+        BlockObservation(
+            bundle_id="bundle-a",
+            tool_name="tool-a",
+            layer=1,
+            evaluated_text=json.dumps({"tool": "tool-a", "arguments": {}, "findings": []}),
+            finding="LOCAL_PREFLIGHT",
+            steering="Dual control requires # distinct approvers.",
+            observed_at="2026-01-01T10:00:00Z",
+        )
+    )
+    item = render_shadow_report(store, now=NOW).data["top_findings"][0]
+    assert item["steering_directive"] == "Dual control requires # distinct approvers."
+
+
+def test_the_markdown_table_compacts_anchors_and_steering_but_the_json_keeps_them_all(tmp_path: Path) -> None:
+    anchors = tuple(f"Anchor number {index}" for index in range(1, 8))
+    long_steering = "Cancel the transfer. " * 40
+    store = SqliteBlockStore(tmp_path / "w.db")
+    store.record(
+        BlockObservation(
+            bundle_id="bundle-a",
+            tool_name="tool-a",
+            layer=2,
+            evaluated_text=json.dumps({"tool": "tool-a", "arguments": {"a": 1}}),
+            statutory_anchors=anchors,
+            steering=long_steering,
+            finding="RULE-W",
+            receipt_id="rcpt-w",
+            receipt_class="production",
+            observed_at="2026-01-01T10:00:00Z",
+        )
+    )
+    report = render_shadow_report(store, now=NOW)
+    row = next(line for line in report.markdown.splitlines() if "RULE-W" in line)
+    assert "Anchor number 1; Anchor number 2 (+5 more)" in row and "Anchor number 3" not in row
+    assert len(row) < 400 and ("…" in row or "..." in row)  # NFKC folds the ellipsis character into three dots
+    item = report.data["top_findings"][0]
+    assert item["statutory_anchors"] == list(anchors) and len(item["steering_directive"]) > 160
+    two = SqliteBlockStore(tmp_path / "two.db")
+    two.record(live("RULE-X")[0])
+    assert "(+" not in render_shadow_report(two, now=NOW).markdown
+
+
+def test_each_anchor_shown_in_markdown_is_shortened_and_the_json_keeps_it_whole(tmp_path: Path) -> None:
+    long_anchor = "Model Act, sections 3 and 4 — unfair claims practices, including refusing to pay without a reasonable investigation " * 3
+    store = SqliteBlockStore(tmp_path / "la.db")
+    store.record(
+        BlockObservation(
+            bundle_id="bundle-a",
+            tool_name="tool-a",
+            layer=2,
+            evaluated_text=json.dumps({"tool": "tool-a", "arguments": {"a": 1}}),
+            statutory_anchors=(long_anchor, long_anchor + "!", "third"),
+            finding="RULE-L",
+            receipt_id="rcpt-l",
+            receipt_class="production",
+            observed_at="2026-01-01T10:00:00Z",
+        )
+    )
+    report = render_shadow_report(store, now=NOW)
+    row = next(line for line in report.markdown.splitlines() if "RULE-L" in line)
+    cell = [part.strip() for part in row.strip("|").split("|")][4]
+    assert len(cell) < 200 and cell.endswith("(+1 more)")
+    assert report.data["top_findings"][0]["statutory_anchors"][0].startswith("Model Act") and len(report.data["top_findings"][0]["statutory_anchors"][0]) > 200

@@ -77,6 +77,12 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         manipulation_payload_problem,
     )
     from .fintech import (
+        ClaimAdjudicationRequest,
+        ClaimDecision,
+        ClaimSettlementSink,
+        ClaimsAdjudicationGate,
+        ClaimsLedger,
+        SqliteClaimsLedger,
         AllowlistCheck,
         ApprovalRecord,
         ClearanceRecord,
@@ -132,6 +138,12 @@ _CORE_NAMES = frozenset(
 )
 _FINTECH_NAMES = frozenset(
     (
+        "ClaimAdjudicationRequest",
+        "ClaimDecision",
+        "ClaimSettlementSink",
+        "ClaimsAdjudicationGate",
+        "ClaimsLedger",
+        "SqliteClaimsLedger",
         "AllowlistCheck",
         "ApprovalRecord",
         "ClearanceRecord",
@@ -215,8 +227,13 @@ __all__ = [
     "BlockRecorder",
     "BlockStore",
     "BlockStoreError",
+    "ClaimAdjudicationRequest",
+    "ClaimDecision",
     "ClaimEvidence",
     "ClaimRequest",
+    "ClaimSettlementSink",
+    "ClaimsAdjudicationGate",
+    "ClaimsLedger",
     "ClearanceRecord",
     "CommercialLendingAgent",
     "CorrectionExemplar",
@@ -275,6 +292,7 @@ __all__ = [
     "SignerResult",
     "SpendLedger",
     "SqliteBlockStore",
+    "SqliteClaimsLedger",
     "SqliteSpendLedger",
     "ToolInvocation",
     "TrialComplianceClient",

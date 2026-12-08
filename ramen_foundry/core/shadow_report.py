@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -26,7 +27,11 @@ from .block_store import BlockStore, scrub_for_storage, utc_timestamp
 SCHEMA = "ramen-foundry.shadow-report/1"
 DEFAULT_TOP_N = 10
 MAX_FIELD_CHARS = 300
+MARKDOWN_ANCHORS = 2
+MARKDOWN_ANCHOR_CHARS = 80
+MARKDOWN_STEERING_CHARS = 160
 _SPACE = re.compile(r"\s+")
+_SOFT_HYPHEN = "\u00ad"
 
 
 @dataclass(frozen=True)
@@ -40,16 +45,42 @@ class ShadowReport:
         return json.dumps(self.data, sort_keys=True, **options)
 
 
-def _clean(value: object, limit: int = MAX_FIELD_CHARS) -> str | None:
-    if not isinstance(value, str) or not value.strip():
-        return None
-    text = _SPACE.sub(" ", scrub_for_storage(value)).strip()
+def _visible(text: str) -> str:
+    """Readable single-line text: NFKC, the soft hyphen dropped, and every space, control or zero-width
+    format character (U+200B and its kin) turned into one plain space so neighbouring words never glue."""
+    kept = []
+    for char in unicodedata.normalize("NFKC", text):
+        if char == _SOFT_HYPHEN:
+            continue
+        kept.append(" " if char.isspace() or unicodedata.category(char) in ("Cc", "Cf", "Zs", "Zl", "Zp") else char)
+    return _SPACE.sub(" ", "".join(kept)).strip()
+
+
+def _shorten(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def _clean(value: object, limit: int = MAX_FIELD_CHARS) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = _visible(scrub_for_storage(value))
+    return _shorten(text, limit) if text else None
+
+
 def _cell(value: object) -> str:
-    text = "" if value is None else str(value)
-    return text.replace("|", "\\|").replace("\n", " ")
+    return _visible("" if value is None else str(value)).replace("|", "\\|")
+
+
+def _count(number: int, singular: str, plural: str | None = None) -> str:
+    """``1 occurrence``, ``2 occurrences``, ``1 class``, ``2 classes``."""
+    return f"{number} {singular if number == 1 else plural or singular + 's'}"
+
+
+def _anchors_cell(anchors: list[str]) -> str:
+    if not anchors:
+        return "none"
+    shown = "; ".join(_shorten(anchor, MARKDOWN_ANCHOR_CHARS) for anchor in anchors[:MARKDOWN_ANCHORS])
+    return shown + (f" (+{len(anchors) - MARKDOWN_ANCHORS} more)" if len(anchors) > MARKDOWN_ANCHORS else "")
 
 
 def _rows(store: BlockStore, **filters: Any) -> list[dict[str, Any]]:
@@ -196,10 +227,14 @@ def _markdown(data: Mapping[str, Any]) -> str:
         f"- Total occurrences: {totals['occurrences']}",
         f"- Distinct violation classes: {totals['distinct_classes']}",
         f"- Stored candidates: {totals['candidates']}",
-        f"- Layer 1 local holds: {data['by_layer']['layer_1_local_holds']['occurrences']} occurrences in "
-        f"{data['by_layer']['layer_1_local_holds']['classes']} classes",
-        f"- Layer 2 live blocks: {data['by_layer']['layer_2_live_blocks']['occurrences']} occurrences in "
-        f"{data['by_layer']['layer_2_live_blocks']['classes']} classes",
+        "- Layer 1 local holds: "
+        + _count(data["by_layer"]["layer_1_local_holds"]["occurrences"], "occurrence")
+        + " in "
+        + _count(data["by_layer"]["layer_1_local_holds"]["classes"], "class", "classes"),
+        "- Layer 2 live blocks: "
+        + _count(data["by_layer"]["layer_2_live_blocks"]["occurrences"], "occurrence")
+        + " in "
+        + _count(data["by_layer"]["layer_2_live_blocks"]["classes"], "class", "classes"),
     ]
     for label, key in (("Bundles", "by_bundle"), ("Tools", "by_tool")):
         if data[key]:
@@ -231,8 +266,8 @@ def _markdown(data: Mapping[str, Any]) -> str:
                         item["layer"],
                         item["finding"],
                         item["occurrences"],
-                        "; ".join(item["statutory_anchors"]) or "none",
-                        item["steering_directive"] or "none",
+                        _anchors_cell(item["statutory_anchors"]),
+                        _shorten(item["steering_directive"], MARKDOWN_STEERING_CHARS) if item["steering_directive"] else "none",
                         receipt,
                     )
                 )

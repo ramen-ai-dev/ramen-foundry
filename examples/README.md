@@ -80,6 +80,26 @@ python examples/presign_ledger_gate_demo.py --local --shadow   # log each block 
 
 `--keyed` reads `RAMEN_API_KEY` from the process environment only; this script never loads a `.env` file. Each run verifies the decision journal's hash chain and prints a shadow report of the recorded blocks. With `--trial` it makes 2 requests (largest body 1,197 bytes).
 
+## Claims ledger gate
+
+[`claims_ledger_gate_demo.py`](claims_ledger_gate_demo.py) runs `ClaimsAdjudicationGate` against a temporary claims ledger, decision journal and block store. The settlement sink is a mock, and every policy, unit block, subject and amount in the script is demo data. It runs four scenarios:
+
+| Scenario | Path | Expected |
+|---|---|---|
+| 1 Third claim breaches the unit-block running total | `ClaimsAdjudicationGate` Stage 1, from the ledger's claim history | Blocked locally, no API call, sink not run |
+| 2 Approved amount exceeds the assessed value net of the deductible | Stage 1 | Blocked locally, no API call, sink not run |
+| 3 Exclusion in the findings recorded with the inspection | `ramen__contractual_eligibility_invariance` (with `--local`, a caller exclusion rule) | Blocked live, receipt verified |
+| 4 Fully evidenced claim | Stage 2 | Allowed, receipt verified, sink runs with the receipt id, `drawn_usd` and `remaining_aggregate_usd` update |
+
+```bash
+python examples/claims_ledger_gate_demo.py --local            # scenarios 1, 2 and 3 (Layer 1); no key, no network
+python examples/claims_ledger_gate_demo.py --trial            # adds scenarios 3 and 4 live on the keyless trial
+RAMEN_API_KEY=... python examples/claims_ledger_gate_demo.py --keyed
+python examples/claims_ledger_gate_demo.py --local --shadow   # log each block and run the mock sink anyway
+```
+
+`--keyed` reads `RAMEN_API_KEY` from the process environment only; this script never loads a `.env` file. Each run verifies the decision journal's hash chain and prints a shadow report of the recorded blocks. With `--trial` it makes 2 requests (largest body 906 bytes).
+
 ## Cyber-Physical benchmarks and simulations
 
 | Script | What it does | Extras |

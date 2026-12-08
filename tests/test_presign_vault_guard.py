@@ -234,3 +234,23 @@ def test_requests_and_construction_are_validated(tmp_path: Path) -> None:
         with pytest.raises((TypeError, ValueError)):
             PreSignVaultGuard(**{**good, **bad_option})
     assert PreSignVaultGuard(**good).shadow_mode is False
+
+
+def test_a_block_without_a_rule_id_is_still_flagged_as_a_shadow_override(tmp_path: Path) -> None:
+    class NoRule(ScriptedClient):
+        def evaluate_compliance(self, input_text: str, **kwargs: Any) -> dict[str, Any]:
+            verdict = super().evaluate_compliance(input_text, **kwargs)
+            verdict["data"].pop("total_violations", None)
+            return verdict
+
+    rig = build(tmp_path, client=NoRule(lambda text: False), shadow_mode=True)
+    decision = rig.guard.request(vault())
+    assert decision.status == "SHADOW_EXECUTED" and decision.findings == ("UNSPECIFIED_RULE",) and rig.executor.calls[0][1].shadow_override
+
+
+def test_a_layer_one_hold_is_recorded_once_with_its_text_as_steering(tmp_path: Path) -> None:
+    rig = build(tmp_path, checks=[AllowlistCheck(resources=["other"])])
+    rig.guard.request(vault())
+    rows = stored(rig)
+    assert [(row["layer"], row["finding"], row["occurrence_count"]) for row in rows] == [(1, "POLICY_CHECK", 1)]
+    assert rows[0]["steering_directive"] == "The requested resource is not on the allowlist."

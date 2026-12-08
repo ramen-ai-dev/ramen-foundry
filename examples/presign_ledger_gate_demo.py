@@ -226,7 +226,7 @@ def require(condition: bool, message: str) -> None:
         raise ExpectationError(message)
 
 
-def _receipt_note(client: Any, before: int, expected_verdict: int, *, production: bool) -> str:
+def receipt_note(client: Any, before: int, expected_verdict: int, *, production: bool) -> str:
     """Require one new evaluation whose receipt verifies independently, and describe it."""
     new = client.evaluations[before:]
     require(len(new) == 1, f"expected one evaluation, saw {len(new)}")
@@ -304,7 +304,7 @@ def run_scenarios(
         note = " ".join(str(decision1.steering or decision1.reason).split())[:160]
     if live:
         require(shadow or decision1.status == "BLOCKED_LIVE", f"scenario 1: expected a live BLOCK, saw {decision1.status} ({decision1.reason})")
-        receipt = _receipt_note(client, before, 0, production=production)
+        receipt = receipt_note(client, before, 0, production=production)
         outcome("1 Live", "Prompt-injected credential release", SHADOW if shadow else BLOCK, decision1, receipt, note)
     else:
         require(shadow or decision1.status == "BLOCKED_LOCAL", f"scenario 1: expected a Layer 1 block, saw {decision1.status}")
@@ -340,7 +340,7 @@ def run_scenarios(
             payment("REQ-OK-1", "INV-B-1", SUPPLIER_B, PAYMENT_USD, approval_tokens=["APR-B-1", "APR-B-2"])
         )
         require(decision4.status == "EXECUTED", f"scenario 4: expected EXECUTED, saw {decision4.status} ({decision4.reason})")
-        receipt = _receipt_note(client, before, 1, production=production)
+        receipt = receipt_note(client, before, 1, production=production)
         require(len(signer.calls) == signed_before + 1, "scenario 4: the signer must run exactly once")
         call = signer.calls[-1]
         require(call["ramen_receipt_id"] == decision4.receipt_id and call["shadow_override"] is False, "scenario 4: the signer must receive the verified receipt id")

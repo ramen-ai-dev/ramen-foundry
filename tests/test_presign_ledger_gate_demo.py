@@ -109,7 +109,7 @@ def test_shadow_mode_runs_every_executor_and_flags_each_override(capsys: pytest.
     assert run(["--keyed", "--shadow"], client, {"RAMEN_API_KEY": SECRET}) == 0
     out = capsys.readouterr().out
     assert out.count("SHADOW_EXECUTED") >= 3 and "SHADOW_OBSERVED" in out and "EXECUTED (live)" in out
-    assert "Layer 2 live blocks: 1 occurrences" in out and "Layer 1 local holds: 2 occurrences" in out
+    assert "Layer 2 live blocks: 1 occurrence in 1 class" in out and "Layer 1 local holds: 2 occurrences in 2 classes" in out
 
 
 def test_shadow_with_local_mode_needs_no_network(capsys: pytest.CaptureFixture[str]) -> None:

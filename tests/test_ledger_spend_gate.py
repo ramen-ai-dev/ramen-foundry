@@ -491,3 +491,32 @@ def test_construction_is_validated(tmp_path: Path) -> None:
     assert gate.shadow_mode is False and gate.block_store is None and gate.journal is None
     assert gate.submit(request()).status == "EXECUTED"
 
+
+
+# -- the shared engine: recording and the shadow flag --------------------------------------------
+def test_a_block_without_a_rule_id_is_still_flagged_as_a_shadow_override(tmp_path: Path) -> None:
+    class NoRule(ScriptedClient):
+        def evaluate_compliance(self, input_text: str, **kwargs: Any) -> dict[str, Any]:
+            verdict = super().evaluate_compliance(input_text, **kwargs)
+            verdict["data"].pop("total_violations", None)
+            return verdict
+
+    rig = build(tmp_path, client=NoRule(lambda text: False), shadow_mode=True)
+    decision = rig.gate.submit(request())
+    assert decision.status == "SHADOW_EXECUTED" and decision.shadow_overridden and decision.findings == ("UNSPECIFIED_RULE",)
+    assert rig.signer.calls[0].shadow_override and rig.signer.calls[0].receipt_verdict == "BLOCK"
+    assert next(iter(rig.journal.entries()))["outcome"] == "SHADOW_OBSERVED"
+
+
+def test_stage_one_holds_are_recorded_once_with_a_masked_steering_directive(tmp_path: Path) -> None:
+    rig = build(tmp_path)
+    add_tranches(rig.ledger)
+    rig.gate.submit(request(invoice_id="INV-S", amount_usd=24_900))
+    rig.ledger.put_limits(per_order_usd=5_000, per_vendor_cumulative_usd=500_000, dual_approval_threshold_usd=25_000, source="finance platform")
+    rig.gate.submit(request(request_id="R2"))  # a different Stage 1 reason
+    rows = blocks(rig)
+    assert sorted(row["occurrence_count"] for row in rows) == [1, 1]  # the wrapped agent records nothing itself
+    assert len({row["block_fingerprint"] for row in rows}) == 2 and {row["finding"] for row in rows} == {"LOCAL_PREFLIGHT"}
+    steering = {row["steering_directive"] for row in rows}
+    assert any("distinct approvers" in text and "#" in text for text in steering) and any("per-order limit" in text for text in steering)
+    assert all("24,900" not in text and "24900" not in text for text in steering)
