@@ -28,10 +28,12 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         RemoteForgeMemoryStore,
         SQLiteMemoryStore,
         ScrubbingFilter,
+        ShadowReport,
         SqliteBlockStore,
         ToolInvocation,
         cloud_eligible,
         cloud_problem,
+        render_shadow_report,
     )
     from .templates import (
         AUTHORIZATION_GATE_BUNDLE_ID,
@@ -74,6 +76,31 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         VerifiedReceipt,
         manipulation_payload_problem,
     )
+    from .fintech import (
+        AllowlistCheck,
+        ApprovalRecord,
+        ClearanceRecord,
+        DecisionJournal,
+        GateDecision,
+        JsonlDecisionJournal,
+        LedgerSpendGate,
+        LimitsRecord,
+        MemoryDecisionJournal,
+        PaymentRecord,
+        PaymentRequest,
+        PaymentSigner,
+        PolicyCheck,
+        PreSignVaultGuard,
+        SignRequest,
+        SignerResult,
+        SpendLedger,
+        SqliteSpendLedger,
+        VaultDecision,
+        VaultExecutor,
+        VaultRequest,
+        VendorRecord,
+        verify_journal,
+    )
     from .trial import TrialComplianceClient, describe_trial_limit
 
 _CORE_NAMES = frozenset(
@@ -95,10 +122,39 @@ _CORE_NAMES = frozenset(
         "RemoteForgeMemoryStore",
         "SQLiteMemoryStore",
         "ScrubbingFilter",
+        "ShadowReport",
         "SqliteBlockStore",
         "ToolInvocation",
         "cloud_eligible",
         "cloud_problem",
+        "render_shadow_report",
+    )
+)
+_FINTECH_NAMES = frozenset(
+    (
+        "AllowlistCheck",
+        "ApprovalRecord",
+        "ClearanceRecord",
+        "DecisionJournal",
+        "GateDecision",
+        "JsonlDecisionJournal",
+        "LedgerSpendGate",
+        "LimitsRecord",
+        "MemoryDecisionJournal",
+        "PaymentRecord",
+        "PaymentRequest",
+        "PaymentSigner",
+        "PolicyCheck",
+        "PreSignVaultGuard",
+        "SignRequest",
+        "SignerResult",
+        "SpendLedger",
+        "SqliteSpendLedger",
+        "VaultDecision",
+        "VaultExecutor",
+        "VaultRequest",
+        "VendorRecord",
+        "verify_journal",
     )
 )
 _TRIAL_NAMES = frozenset(("TrialComplianceClient", "describe_trial_limit"))
@@ -148,8 +204,10 @@ _TEMPLATE_NAMES = frozenset(
 
 __all__ = [
     "AUTHORIZATION_GATE_BUNDLE_ID",
+    "AllowlistCheck",
     "ApprovalBinding",
     "ApprovalEvidence",
+    "ApprovalRecord",
     "AuthorizationEvidence",
     "AuthorizationGateAgent",
     "BaseEpisodicMemoryStore",
@@ -159,9 +217,11 @@ __all__ = [
     "BlockStoreError",
     "ClaimEvidence",
     "ClaimRequest",
+    "ClearanceRecord",
     "CommercialLendingAgent",
     "CorrectionExemplar",
     "DbShieldAgent",
+    "DecisionJournal",
     "DevboxShieldAgent",
     "ELIGIBILITY_GATE_BUNDLE_ID",
     "EU_AI_ACT_PROXY_BIAS_POLICY_ID",
@@ -175,17 +235,27 @@ __all__ = [
     "ExclusionHit",
     "ExclusionRule",
     "ExclusionRuleSet",
+    "GateDecision",
     "GovernedToolAgent",
     "INDUSTRIAL_IOT_ACTUATION_INVARIANCE_BUNDLE_ID",
     "IndustrialAutomationAgent",
     "InspectionEvidence",
     "JSONFileMemoryStore",
+    "JsonlDecisionJournal",
+    "LedgerSpendGate",
+    "LimitsRecord",
     "ManipulationActionType",
     "ManipulationDispatchPayload",
+    "MemoryDecisionJournal",
     "PROVENANCE_GATE_BUNDLE_ID",
+    "PaymentRecord",
+    "PaymentRequest",
+    "PaymentSigner",
     "PlatformLimits",
     "PlatformSchedule",
+    "PolicyCheck",
     "PolicySystemRecord",
+    "PreSignVaultGuard",
     "ProvenanceGateAgent",
     "RamenGovernedNode",
     "RamenSteerNode",
@@ -200,15 +270,26 @@ __all__ = [
     "SQLiteMemoryStore",
     "ScoutShieldAgent",
     "ScrubbingFilter",
+    "ShadowReport",
+    "SignRequest",
+    "SignerResult",
+    "SpendLedger",
     "SqliteBlockStore",
+    "SqliteSpendLedger",
     "ToolInvocation",
     "TrialComplianceClient",
+    "VaultDecision",
+    "VaultExecutor",
+    "VaultRequest",
     "VendorExposure",
+    "VendorRecord",
     "VerifiedReceipt",
     "cloud_eligible",
     "cloud_problem",
     "describe_trial_limit",
     "manipulation_payload_problem",
+    "render_shadow_report",
+    "verify_journal",
 ]
 
 __version__ = "0.3.0"
@@ -219,6 +300,8 @@ def __getattr__(name: str) -> Any:
         module = import_module(".core", __name__)
     elif name in _TEMPLATE_NAMES:
         module = import_module(".templates", __name__)
+    elif name in _FINTECH_NAMES:
+        module = import_module(".fintech", __name__)
     elif name in _TRIAL_NAMES:
         module = import_module(".trial", __name__)
     else:

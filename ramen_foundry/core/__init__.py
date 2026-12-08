@@ -1,7 +1,7 @@
 """Low-level LangGraph governance nodes and the standard-library block candidate store.
 
 Public names load on first access (PEP 562). ``import ramen_foundry.core`` and the stdlib-only
-submodules (``scrub``, ``block_store``, ``sqlite_block_store``, ``block_capture``, ``receipts``) do
+submodules (``scrub``, ``block_store``, ``sqlite_block_store``, ``block_capture``, ``receipts``, ``shadow_report``) do
 not import LangGraph; the nodes load it when you ask for them.
 """
 
@@ -30,6 +30,7 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         SQLiteMemoryStore,
     )
     from .scrub import ScrubbingFilter
+    from .shadow_report import ShadowReport, render_shadow_report
     from .sqlite_block_store import SqliteBlockStore
     from .steer_node import RamenSteerNode
 
@@ -51,10 +52,12 @@ _SOURCES: dict[str, str] = {
     "RemoteForgeMemoryStore": ".memory",
     "SQLiteMemoryStore": ".memory",
     "ScrubbingFilter": ".scrub",
+    "ShadowReport": ".shadow_report",
     "SqliteBlockStore": ".sqlite_block_store",
     "ToolInvocation": ".langgraph_nodes",
     "cloud_eligible": ".block_store",
     "cloud_problem": ".block_store",
+    "render_shadow_report": ".shadow_report",
 }
 
 __all__ = sorted(_SOURCES)

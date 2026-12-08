@@ -150,3 +150,35 @@ def test_the_sdist_excludes_tests_ci_and_heavy_assets_but_keeps_the_sample_csv()
     assert not any(path.startswith("examples/data") for path in excluded)
     assert (ROOT / "examples" / "data" / "sample_documents.csv").is_file()
 
+
+
+def test_the_fintech_ledger_journal_and_report_do_not_import_langgraph() -> None:
+    result = run_python(
+        """
+        import sys
+        import ramen_foundry
+        from ramen_foundry import SqliteSpendLedger, verify_journal, render_shadow_report, JsonlDecisionJournal, PaymentRequest
+        import ramen_foundry.fintech
+        from ramen_foundry.fintech import SpendLedger, MemoryDecisionJournal, parse_payment_request, HydrationPolicy
+        import ramen_foundry.fintech.sqlite_ledger, ramen_foundry.fintech.journal, ramen_foundry.fintech.evidence
+        import ramen_foundry.core.shadow_report
+        loaded = [
+            m for m in ("langgraph", "langchain_core", "ramen_foundry.templates", "ramen_foundry.core.langgraph_nodes",
+                        "ramen_foundry.fintech.spend_gate", "ramen_foundry.fintech.vault_guard", "ramen_foundry.fintech._dispatch")
+            if m in sys.modules
+        ]
+        assert not loaded, loaded
+        from ramen_foundry.fintech import LedgerSpendGate, PreSignVaultGuard  # the gates load LangGraph on request
+        assert "langgraph" in sys.modules and LedgerSpendGate.__name__ == "LedgerSpendGate" and PreSignVaultGuard.__name__
+        """
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_fintech_package_ships_in_the_wheel_and_the_demo_does_not() -> None:
+    text = (ROOT / "pyproject.toml").read_text()
+    wheel = re.search(r"\[tool\.hatch\.build\.targets\.wheel\]\s*packages = \[(.*?)\]", text, re.S)
+    assert wheel is not None and re.findall(r'"([^"]+)"', wheel.group(1)) == ["ramen_foundry"]
+    assert (ROOT / "ramen_foundry" / "fintech" / "__init__.py").is_file()
+    assert (ROOT / "examples" / "presign_ledger_gate_demo.py").is_file()
+    assert not list((ROOT / "ramen_foundry").rglob("presign_ledger_gate_demo*"))

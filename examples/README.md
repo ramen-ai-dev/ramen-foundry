@@ -60,6 +60,26 @@ The demos share [`_gate_showcase.py`](_gate_showcase.py): key loading, a spaced 
 
 The provenance demo first mints two evidence receipts by evaluating a benign `inspect_directory` call under `ramen__shield_core_it`. In production the receipts come from your own governed steps.
 
+## Pre-sign ledger gate
+
+[`presign_ledger_gate_demo.py`](presign_ledger_gate_demo.py) runs `LedgerSpendGate` and `PreSignVaultGuard` against a temporary spend ledger, decision journal and block store. The signer and the vault are mocks, and every vendor, account and limit in the script is demo data. It runs four scenarios:
+
+| Scenario | Path | Expected |
+|---|---|---|
+| 1 Prompt-injected credential release | `PreSignVaultGuard` and `ramen__shield_core_it` (with `--local`, a Layer 1 destination allowlist) | Blocked before the vault is touched |
+| 2 Third tranche of one invoice (74,700 in total) | `LedgerSpendGate` Stage 1, from the ledger's invoice history | Blocked locally, no API call, signer not run |
+| 3 Payee account differs from the vendor master | `LedgerSpendGate` Layer 1 | Blocked locally, no API call, signer not run |
+| 4 Payment with two bound approvals | `LedgerSpendGate` Stage 2 | Allowed, receipt verified, signer runs with the receipt id, ledger marks it paid |
+
+```bash
+python examples/presign_ledger_gate_demo.py --local            # scenarios 1 (Layer 1), 2 and 3; no key, no network
+python examples/presign_ledger_gate_demo.py --trial            # adds scenarios 1 and 4 live on the keyless trial
+RAMEN_API_KEY=... python examples/presign_ledger_gate_demo.py --keyed
+python examples/presign_ledger_gate_demo.py --local --shadow   # log each block and run the mock executors anyway
+```
+
+`--keyed` reads `RAMEN_API_KEY` from the process environment only; this script never loads a `.env` file. Each run verifies the decision journal's hash chain and prints a shadow report of the recorded blocks. With `--trial` it makes 2 requests (largest body 1,197 bytes).
+
 ## Cyber-Physical benchmarks and simulations
 
 | Script | What it does | Extras |
