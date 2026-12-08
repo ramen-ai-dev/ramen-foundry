@@ -34,6 +34,14 @@ def to_decimal(value: object) -> Decimal:
     return result
 
 
+def checked_amount(name: str, value: object, *, positive: bool = False) -> Decimal:
+    """:func:`to_decimal` that also refuses a negative amount (and zero when ``positive``), naming the field."""
+    amount = to_decimal(value)
+    if amount < 0 or (positive and amount == 0):
+        raise ValueError(f"{name} must be {'positive' if positive else 'non-negative'}")
+    return amount
+
+
 def decimal_text(value: Decimal) -> str:
     """Canonical fixed-point text of ``value`` (never scientific notation)."""
     return format(value, "f")

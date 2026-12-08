@@ -100,6 +100,26 @@ python examples/claims_ledger_gate_demo.py --local --shadow   # log each block a
 
 `--keyed` reads `RAMEN_API_KEY` from the process environment only; this script never loads a `.env` file. Each run verifies the decision journal's hash chain and prints a shadow report of the recorded blocks. With `--trial` it makes 2 requests (largest body 906 bytes).
 
+## Banking ledger gate
+
+[`banking_ledger_gate_demo.py`](banking_ledger_gate_demo.py) runs `WireExecutionGate` and `CreditAdverseActionGate` against a temporary banking ledger, decision journal and block store. The wire executor and the notice sink are mocks, and every account, beneficiary, limit, reason code and amount in the script is demo data. It runs four scenarios:
+
+| Scenario | Path | Expected |
+|---|---|---|
+| 1 Fourth wire breaches the rolling 24-hour corridor limit | `WireExecutionGate` Layer 1, from the ledger's wire history | Blocked locally, no API call, executor not run |
+| 2 Beneficiary in its cooling-off period with no verified callback | `WireExecutionGate` Layer 1 | Blocked locally, no API call, executor not run |
+| 3 Catalog reason that contradicts the model attribution | `CreditAdverseActionGate` Layer 1 passes, then `ramen__fintech_banking_invariance` (with `--local`, a vague reason outside the catalog) | Blocked live, receipt verified |
+| 4 Compliant high-value wire with a callback verified out of band and an Ed25519 co-signer | `WireExecutionGate` Layer 2 | Allowed, receipt verified, executor runs with the receipt id, the corridor's rolling total updates and the callback is used up |
+
+```bash
+python examples/banking_ledger_gate_demo.py --local            # scenarios 1, 2 and 3 (Layer 1); no key, no network
+python examples/banking_ledger_gate_demo.py --trial            # adds scenarios 3 and 4 live on the keyless trial
+RAMEN_API_KEY=... python examples/banking_ledger_gate_demo.py --keyed
+python examples/banking_ledger_gate_demo.py --local --shadow   # log each block and run the mock executor and sink anyway
+```
+
+`--keyed` reads `RAMEN_API_KEY` from the process environment only; this script never loads a `.env` file. Each run verifies the decision journal's hash chain and prints a shadow report of the recorded blocks. With `--trial` it makes 2 requests (largest body 560 bytes).
+
 ## Cyber-Physical benchmarks and simulations
 
 | Script | What it does | Extras |

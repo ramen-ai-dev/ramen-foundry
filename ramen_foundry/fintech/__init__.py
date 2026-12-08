@@ -1,4 +1,4 @@
-"""Governed payment, claims and vault controls: spend and claims ledgers, ledger-backed gates and a pre-sign vault guard.
+"""Governed payment, claims, vault, wire and adverse-action controls: ledgers, ledger-backed gates and a pre-sign vault guard.
 
 Public names load on first access (PEP 562). ``import ramen_foundry.fintech`` and the standard-library
 modules (``models``, ``ledger``, ``sqlite_ledger``, ``claims_models``, ``claims_ledger``,
@@ -15,6 +15,29 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
+    from .banking_ledger import BankingLedger
+    from .banking_models import (
+        BeneficiaryRecord,
+        CallbackRecord,
+        CorridorRecord,
+        ModelRecord,
+        NoticeRecord,
+        NoticeRequest,
+        NoticeSnapshot,
+        WireRecord,
+        WireRequest,
+        WireSnapshot,
+        parse_notice_request,
+        parse_wire_request,
+    )
+    from .credit_gate import (
+        AdverseActionDecision,
+        AdverseActionSink,
+        CreditAdverseActionGate,
+        NoticeIndeterminate,
+        NoticeInstruction,
+        NoticeResult,
+    )
     from .claims_gate import (
         ClaimDecision,
         ClaimsAdjudicationGate,
@@ -56,8 +79,17 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         parse_payment_request,
     )
     from .spend_gate import GateDecision, LedgerSpendGate, PaymentSigner, SignerIndeterminate, SignerResult, SignRequest
+    from .sqlite_banking_ledger import SqliteBankingLedger
     from .sqlite_claims_ledger import SqliteClaimsLedger
     from .sqlite_ledger import SqliteSpendLedger
+    from .wire_gate import (
+        WireDecision,
+        WireExecutionGate,
+        WireExecutor,
+        WireIndeterminate,
+        WireInstruction,
+        WireResult,
+    )
     from .vault_guard import (
         AllowlistCheck,
         PolicyCheck,
@@ -70,9 +102,14 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
     )
 
 _SOURCES: dict[str, str] = {
+    "AdverseActionDecision": ".credit_gate",
+    "AdverseActionSink": ".credit_gate",
     "AllowlistCheck": ".vault_guard",
     "ApprovalRecord": ".models",
     "ApprovalUnavailable": ".ledger",
+    "BankingLedger": ".banking_ledger",
+    "BeneficiaryRecord": ".banking_models",
+    "CallbackRecord": ".banking_models",
     "ClaimAdjudicationRequest": ".claims_models",
     "ClaimDecision": ".claims_gate",
     "ClaimRecord": ".claims_models",
@@ -81,6 +118,8 @@ _SOURCES: dict[str, str] = {
     "ClaimsLedger": ".claims_ledger",
     "ClaimsSnapshot": ".claims_models",
     "ClearanceRecord": ".models",
+    "CorridorRecord": ".banking_models",
+    "CreditAdverseActionGate": ".credit_gate",
     "DecisionJournal": ".journal",
     "DuplicateRequest": ".ledger",
     "EndorsementRecord": ".claims_models",
@@ -96,6 +135,13 @@ _SOURCES: dict[str, str] = {
     "LedgerSpendGate": ".spend_gate",
     "LimitsRecord": ".models",
     "MemoryDecisionJournal": ".journal",
+    "ModelRecord": ".banking_models",
+    "NoticeIndeterminate": ".credit_gate",
+    "NoticeInstruction": ".credit_gate",
+    "NoticeRecord": ".banking_models",
+    "NoticeRequest": ".banking_models",
+    "NoticeResult": ".credit_gate",
+    "NoticeSnapshot": ".banking_models",
     "PaymentRecord": ".models",
     "PaymentRequest": ".models",
     "PaymentSigner": ".spend_gate",
@@ -109,6 +155,7 @@ _SOURCES: dict[str, str] = {
     "SignerIndeterminate": ".spend_gate",
     "SignerResult": ".spend_gate",
     "SpendLedger": ".ledger",
+    "SqliteBankingLedger": ".sqlite_banking_ledger",
     "SqliteClaimsLedger": ".sqlite_claims_ledger",
     "SqliteSpendLedger": ".sqlite_ledger",
     "StaleSnapshot": ".ledger",
@@ -118,9 +165,20 @@ _SOURCES: dict[str, str] = {
     "VaultExecutor": ".vault_guard",
     "VaultRequest": ".vault_guard",
     "VendorRecord": ".models",
+    "WireDecision": ".wire_gate",
+    "WireExecutionGate": ".wire_gate",
+    "WireExecutor": ".wire_gate",
+    "WireIndeterminate": ".wire_gate",
+    "WireInstruction": ".wire_gate",
+    "WireRecord": ".banking_models",
+    "WireRequest": ".banking_models",
+    "WireResult": ".wire_gate",
+    "WireSnapshot": ".banking_models",
     "parse_claim_request": ".claims_models",
+    "parse_notice_request": ".banking_models",
     "parse_payment_request": ".models",
     "parse_vault_request": ".vault_guard",
+    "parse_wire_request": ".banking_models",
     "verify_journal": ".journal",
 }
 __all__ = sorted(_SOURCES)

@@ -106,6 +106,16 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         VaultRequest,
         VendorRecord,
         verify_journal,
+        AdverseActionDecision,
+        AdverseActionSink,
+        BankingLedger,
+        CreditAdverseActionGate,
+        NoticeRequest,
+        SqliteBankingLedger,
+        WireDecision,
+        WireExecutionGate,
+        WireExecutor,
+        WireRequest,
     )
     from .trial import TrialComplianceClient, describe_trial_limit
 
@@ -167,6 +177,16 @@ _FINTECH_NAMES = frozenset(
         "VaultRequest",
         "VendorRecord",
         "verify_journal",
+        "AdverseActionDecision",
+        "AdverseActionSink",
+        "BankingLedger",
+        "CreditAdverseActionGate",
+        "NoticeRequest",
+        "SqliteBankingLedger",
+        "WireDecision",
+        "WireExecutionGate",
+        "WireExecutor",
+        "WireRequest",
     )
 )
 _TRIAL_NAMES = frozenset(("TrialComplianceClient", "describe_trial_limit"))
@@ -216,12 +236,15 @@ _TEMPLATE_NAMES = frozenset(
 
 __all__ = [
     "AUTHORIZATION_GATE_BUNDLE_ID",
+    "AdverseActionDecision",
+    "AdverseActionSink",
     "AllowlistCheck",
     "ApprovalBinding",
     "ApprovalEvidence",
     "ApprovalRecord",
     "AuthorizationEvidence",
     "AuthorizationGateAgent",
+    "BankingLedger",
     "BaseEpisodicMemoryStore",
     "BlockObservation",
     "BlockRecorder",
@@ -237,6 +260,7 @@ __all__ = [
     "ClearanceRecord",
     "CommercialLendingAgent",
     "CorrectionExemplar",
+    "CreditAdverseActionGate",
     "DbShieldAgent",
     "DecisionJournal",
     "DevboxShieldAgent",
@@ -264,6 +288,7 @@ __all__ = [
     "ManipulationActionType",
     "ManipulationDispatchPayload",
     "MemoryDecisionJournal",
+    "NoticeRequest",
     "PROVENANCE_GATE_BUNDLE_ID",
     "PaymentRecord",
     "PaymentRequest",
@@ -291,6 +316,7 @@ __all__ = [
     "SignRequest",
     "SignerResult",
     "SpendLedger",
+    "SqliteBankingLedger",
     "SqliteBlockStore",
     "SqliteClaimsLedger",
     "SqliteSpendLedger",
@@ -302,6 +328,10 @@ __all__ = [
     "VendorExposure",
     "VendorRecord",
     "VerifiedReceipt",
+    "WireDecision",
+    "WireExecutionGate",
+    "WireExecutor",
+    "WireRequest",
     "cloud_eligible",
     "cloud_problem",
     "describe_trial_limit",
@@ -310,7 +340,7 @@ __all__ = [
     "verify_journal",
 ]
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 
 def __getattr__(name: str) -> Any:

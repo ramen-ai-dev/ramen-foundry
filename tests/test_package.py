@@ -211,3 +211,65 @@ def test_the_claim_tool_names_match_the_eligibility_template() -> None:
     from ramen_foundry.templates.eligibility import ELIGIBILITY_GATE_TOOL_NAMES
 
     assert set(CLAIM_TOOLS) == set(ELIGIBILITY_GATE_TOOL_NAMES)
+
+
+def test_the_banking_ledger_models_and_evidence_do_not_import_langgraph() -> None:
+    result = run_python(
+        """
+        import sys
+        import ramen_foundry
+        from ramen_foundry import SqliteBankingLedger, BankingLedger, WireRequest, NoticeRequest, verify_journal
+        from ramen_foundry.fintech import parse_wire_request, parse_notice_request, WireSnapshot, NoticeSnapshot, Hold
+        import ramen_foundry.fintech.sqlite_banking_ledger, ramen_foundry.fintech.banking_models, ramen_foundry.fintech.banking_ledger
+        import ramen_foundry.fintech.banking_evidence, ramen_foundry.fintech.holds, ramen_foundry.fintech._sqlite
+        loaded = [
+            m for m in ("langgraph", "langchain_core", "ramen_foundry.templates", "ramen_foundry.core.langgraph_nodes",
+                        "ramen_foundry.fintech.wire_gate", "ramen_foundry.fintech.credit_gate", "ramen_foundry.fintech._banking_agent",
+                        "ramen_foundry.fintech._engine", "ramen_foundry.fintech._dispatch")
+            if m in sys.modules
+        ]
+        assert not loaded, loaded
+        from ramen_foundry import WireExecutionGate, CreditAdverseActionGate  # the gates load LangGraph on request
+        assert "langgraph" in sys.modules and WireExecutionGate.__name__ == "WireExecutionGate"
+        assert CreditAdverseActionGate.__name__ == "CreditAdverseActionGate"
+        """
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_banking_tool_names_match_the_commercial_lending_template() -> None:
+    from ramen_foundry.fintech.banking_models import BANKING_TOOLS
+    from ramen_foundry.templates.fintech import COMMERCIAL_LENDING_TOOL_NAMES
+
+    assert set(BANKING_TOOLS) == set(COMMERCIAL_LENDING_TOOL_NAMES)
+
+
+def test_the_banking_gate_agent_is_the_governed_agent_of_the_banking_bundle() -> None:
+    from ramen_foundry.fintech._banking_agent import BankingGateAgent
+    from ramen_foundry.templates._base import GovernedToolAgent
+    from ramen_foundry.templates.fintech import FINTECH_BANKING_INVARIANCE_BUNDLE_ID, CommercialLendingAgent
+
+    assert issubclass(BankingGateAgent, GovernedToolAgent) and not issubclass(CommercialLendingAgent, GovernedToolAgent)
+    assert BankingGateAgent.bundle_id == FINTECH_BANKING_INVARIANCE_BUNDLE_ID
+
+
+def test_the_banking_demo_stays_out_of_the_wheel() -> None:
+    assert (ROOT / "examples" / "banking_ledger_gate_demo.py").is_file()
+    assert not list((ROOT / "ramen_foundry").rglob("banking_ledger_gate_demo*"))
+
+
+def test_the_readme_states_the_core_range_the_package_declares() -> None:
+    declared = re.search(r'"ramen-ai-core([^"]+)"', (ROOT / "pyproject.toml").read_text())
+    assert declared is not None
+    assert f"| `ramen-ai-core` | `{declared.group(1)}` |" in (ROOT / "README.md").read_text()
+
+
+def test_checked_amount_refuses_negative_and_zero_amounts() -> None:
+    from decimal import Decimal
+
+    from ramen_foundry.fintech._money import checked_amount
+
+    assert checked_amount("x", "0.10") == Decimal("0.10") and checked_amount("x", 0) == 0
+    for bad, positive in ((-1, False), (0, True), (float("inf"), False)):
+        with pytest.raises(ValueError):
+            checked_amount("x", bad, positive=positive)

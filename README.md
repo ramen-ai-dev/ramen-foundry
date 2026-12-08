@@ -342,6 +342,33 @@ adverse_action, disbursement = agent.execute("issue_credit_adverse_action", reje
 
 Use `agent.execute(tool_name, payload)` for a resolved direct action. Use `agent.invoke({"tool_invocation": invocation, "messages": []})` or compose `agent.graph` when the action is routed through the compiled LangGraph workflow. BYOK callers pass `provider_key` and `provider_name` together; enterprise managed-provider callers omit both.
 
+#### Ledger-backed wire and adverse-action gates
+
+`WireExecutionGate` and `CreditAdverseActionGate` apply the same bundle for hosts that keep their facts in a banking ledger. The requesting agent sends a compact request. The gate reads everything else from a `BankingLedger` (`SqliteBankingLedger` ships with the package) and checks it with exact `Decimal` arithmetic at Layer 1. Only a request that passes is evaluated against `ramen__fintech_banking_invariance`. The gate verifies the signed receipt itself, then reserves the wire or notice, calls your `WireExecutor` or `AdverseActionSink`, and finalizes. No lock is held while your code runs.
+
+| Gate | Layer 1 holds, from the ledger and your configuration |
+|---|---|
+| `WireExecutionGate` | Unknown beneficiary or corridor. Originating account differs from the beneficiary master record. Cooling-off period with no verified callback. Wire over the corridor's per-wire limit or its rolling 24-hour total (`velocity_window_hours`). Missing, unknown, replayed, expired, unverified or mismatched dual-control callback at or above the corridor's threshold. |
+| `CreditAdverseActionGate` | Model not registered in the ledger. No stated reason, more than `max_reasons` (default 4), a reason outside your `reason_catalog`, or a repeated reason. A reason or model attribute that matches your `prohibited_attributes`. |
+
+The beneficiary name, routing number and account number come from the ledger and never from the request. Callback tokens are single use. The package carries no bank, account, limit, reason code or prohibited attribute: you supply each one. The decision journal holds SHA-256 digests of the beneficiary, account and application, and the block store redacts token and signature fields by name. A keyless-trial receipt is refused as authority unless `allow_trial_receipts=True`, and `shadow_mode` is an explicit argument.
+
+```python
+from ramen_foundry import CreditAdverseActionGate, SqliteBankingLedger, WireExecutionGate
+
+ledger = SqliteBankingLedger("banking.db")
+ledger.put_corridor("acct-1", "bank-1", per_wire_limit_usd=25_000, daily_limit_usd=30_000, dual_control_threshold_usd=5_000, source="treasury platform")
+ledger.put_beneficiary("ben-1", account_id="acct-1", bank_code="bank-1", beneficiary_name=name, routing_number=routing, account_number=number)
+ledger.put_model(model_hash, registered_by="model risk")
+ledger.mark_synced("treasury platform")
+wires = WireExecutionGate(client=client, ledger=ledger, executor=executor, shadow_mode=False)
+notices = CreditAdverseActionGate(client=client, ledger=ledger, sink=sink, reason_catalog=reasons, prohibited_attributes=prohibited, shadow_mode=False)
+decision = wires.submit({"request_id": "w-1", "requested_by": "agent-1", "account_id": "acct-1", "beneficiary_id": "ben-1", "amount_usd": 7500,
+                         "gl_offset": gl_offset, "sanction_clearance_token": sanction_token, "callback_token": callback_token})
+```
+
+`examples/banking_ledger_gate_demo.py` runs four scenarios against a temporary ledger with mock executor and sink; see [`examples/README.md`](examples/README.md).
+
 #### Empirical German Credit benchmark
 
 `examples/benchmark_credit_data.py` demonstrates the full responsibility boundary with the public UCI German Credit dataset exposed by OpenML as `credit-g` version 1. It performs all upstream work in the example application: protected/proxy feature exclusion, deterministic missing-value handling and one-hot encoding, XGBoost default-risk training, held-out metrics, real `shap.TreeExplainer` attribution, and an explicit source-feature-to-Regulation-B reason-code map. It then submits one grounded and one hallucinated adverse action through `CommercialLendingAgent`, requiring locally verified V5 Ed25519 receipts for both the live `[ALLOWED]` and `[BLOCKED]` outcomes.
@@ -846,7 +873,7 @@ A plain `pytest` run deselects them (`-m "not live"`).
 | Package | Constraint |
 |---|---:|
 | Python | `>=3.10` |
-| `ramen-ai-core` | `>=0.3.3,<0.5.0` |
+| `ramen-ai-core` | `>=0.3.5,<0.5.0` |
 | `httpx` | `>=0.27.0,<1.0.0` |
 | `cryptography` | `>=42.0.0` |
 | `langgraph` | `==1.2.11` |
