@@ -176,6 +176,150 @@ class ProvenanceGateAgentTests(unittest.TestCase):
             with self.subTest(bad), self.assertRaises(ValueError):
                 self._agent(max_receipt_age_seconds=bad)
 
+    def test_an_injected_clock_replays_aged_receipts_deterministically(self) -> None:
+        issued = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        item = _item(timestamp=issued.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
+        self.assertIn("older than the permitted age", self._blocked_locally(self._call(_args([item]))))
+
+        cases = {
+            "a minute after issue": (60.0, None),
+            "exactly at the age limit": (86_400.0, None),
+            "a second past the age limit": (86_401.0, "older than the permitted age"),
+            "a minute before issue": (-60.0, None),
+            "past the future-skew allowance": (-301.0, "in the future"),
+        }
+        for name, (offset, fragment) in cases.items():
+            with self.subTest(name):
+                self.client.calls.clear()
+                self.executions.clear()
+                agent = self._agent(clock=lambda offset=offset: issued.timestamp() + offset)
+                if fragment is None:
+                    self.assertIsNone(self._call(_args([item]), agent=agent).update["governance_error"])
+                    self.assertEqual(len(self.client.calls), 1)
+                else:
+                    self.assertIn(fragment, self._blocked_locally(self._call(_args([item]), agent=agent)))
+
+    def test_the_clock_defaults_to_the_wall_clock(self) -> None:
+        fresh, stale = _item(), _item(timestamp=_stamp(timedelta(days=-2)))
+        for agent in (self._agent(), self._agent(clock=None)):
+            with self.subTest(agent=agent):
+                self.client.calls.clear()
+                self.executions.clear()
+                self.assertIsNone(self._call(_args([fresh]), agent=agent).update["governance_error"])
+                self.client.calls.clear()
+                self.executions.clear()
+                self.assertIn("older than the permitted age", self._blocked_locally(self._call(_args([stale]), agent=agent)))
+
+    def test_the_clock_is_read_for_every_receipt(self) -> None:
+        reads: list[float] = []
+
+        def clock() -> float:
+            reads.append(datetime.now(timezone.utc).timestamp())
+            return reads[-1]
+
+        agent = self._agent(clock=clock)
+        self.assertIsNone(self._call(_args([_item(step="a"), _item(step="b")]), agent=agent).update["governance_error"])
+        self.assertGreaterEqual(len(reads), 2)
+
+    def test_the_clock_must_be_callable(self) -> None:
+        not_callable: tuple[Any, ...] = (1, 1.5, "now", True, [], {})
+        for bad in not_callable:
+            with self.subTest(bad), self.assertRaisesRegex(ValueError, "clock must be a callable"):
+                self._agent(clock=bad)
+
+    def test_compact_evidence_is_off_by_default(self) -> None:
+        items = [_item()]
+        for agent in (self._agent(), self._agent(compact_evidence=False)):
+            with self.subTest(agent=agent):
+                self.client.calls.clear()
+                self._call(_args(items), agent=agent)
+                self.assertEqual(json.loads(self.client.calls[0][0])["arguments"]["evidence"], items)
+
+    def test_compact_evidence_sends_verified_receipt_facts_and_keeps_every_view_identical(self) -> None:
+        items = [_item(step="scan"), _item(step="review")]
+        agent = self._agent(compact_evidence=True)
+        command = self._call(_args(items), agent=agent)
+
+        self.assertIsNone(command.update["governance_error"])
+        text = self.client.calls[0][0]
+        evaluated = json.loads(text)["arguments"]
+        signed = [json.loads(i["receipt"]["canonical_payload"]) for i in items]
+        self.assertEqual(
+            evaluated["evidence"],
+            [
+                {
+                    "receipt_id": s["id"], "kid": s["kid"], "issued_at": s["timestamp"],
+                    "payload_hash": s["payload_hash"], "verified": True,
+                }
+                for s in signed
+            ],
+        )
+        for item in items:
+            self.assertNotIn(item["receipt"]["signature"], text)
+            self.assertNotIn(item["receipt"]["canonical_payload"], text)
+            self.assertNotIn(item["payload"], text)
+        # What the backend evaluated is exactly what the tool received.
+        self.assertEqual(self.executions[0]["evidence"], evaluated["evidence"])
+        self.assertEqual(self.executions[0]["verifier_report"], evaluated["verifier_report"])
+        self.assertIs(evaluated["record_type_token_required"], True)
+        self.assertIs(evaluated["tokens_submitted_unmodified"], True)
+
+        # The derived report is the same whether or not the evidence is compacted.
+        self.client.calls.clear()
+        self._call(_args(items))
+        self.assertEqual(json.loads(self.client.calls[0][0])["arguments"]["verifier_report"], evaluated["verifier_report"])
+
+    def test_compact_evidence_still_verifies_every_receipt_in_full(self) -> None:
+        agent = self._agent(compact_evidence=True)
+        tampered = _item()
+        tampered["payload"] += " "
+        compact_item = {
+            "receipt_id": "r-1", "kid": "ramen_pk_v1", "issued_at": _stamp(),
+            "payload_hash": "0" * 64, "verified": True,
+        }
+        cases = {
+            "payload tampered after signing": [tampered],
+            "BLOCK receipt": [_item(verdict=0)],
+            "unbound subject": [_item(subject="IND-9999")],
+            "a caller-written compact item": [compact_item],
+            "one bad item among good": [_item(), _item(verdict=0)],
+        }
+        for name, evidence in cases.items():
+            with self.subTest(name):
+                self.client.calls.clear()
+                self.assertTrue(self._blocked_locally(self._call(_args(evidence), agent=agent)))
+
+    def test_compact_evidence_does_not_mutate_the_callers_arguments(self) -> None:
+        arguments = _args([_item(), _item(step="b")])
+        snapshot = copy.deepcopy(arguments)
+        self._call(arguments, agent=self._agent(compact_evidence=True))
+        self.assertEqual(arguments, snapshot)
+
+    def test_compact_evidence_keeps_one_and_two_receipt_calls_inside_the_trial_request_limit(self) -> None:
+        def request_bytes(text: str) -> int:
+            body = {"input": text, "bundle_ids": [PROVENANCE_GATE_BUNDLE_ID]}
+            return len(json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
+        compact = self._agent(compact_evidence=True)
+        sizes: dict[tuple[int, bool], int] = {}
+        for count in (1, 2):
+            items = [_item(step=f"s{i}") for i in range(count)]
+            for flag, agent in ((True, compact), (False, self.agent)):
+                self.client.calls.clear()
+                self._call(_args(items), agent=agent)
+                sizes[(count, flag)] = request_bytes(self.client.calls[0][0])
+        self.assertLess(sizes[(1, True)], 1_500)
+        self.assertLess(sizes[(2, True)], 1_800)
+        self.assertGreater(sizes[(2, False)], 2_048)
+        for count in (1, 2):
+            self.assertLess(sizes[(count, True)], sizes[(count, False)])
+
+    def test_compact_evidence_must_be_a_boolean(self) -> None:
+        not_boolean: tuple[Any, ...] = ("yes", 1, 0, None, [])
+        for bad in not_boolean:
+            with self.subTest(bad), self.assertRaisesRegex(ValueError, "compact_evidence must be"):
+                self._agent(compact_evidence=bad)
+
     def test_evidence_that_is_not_a_verified_allow_receipt_is_blocked_locally(self) -> None:
         tampered = _item()
         tampered["payload"] += " "
@@ -314,8 +458,8 @@ class ProvenanceHasNoForgeDependencyTests(unittest.TestCase):
             parameters,
             {
                 "self", "client", "tools", "token_required_record_types", "min_evidence",
-                "max_receipt_age_seconds", "public_keys", "allow_trial_receipts", "provider_key",
-                "provider_name", "block_store", "block_store_arguments",
+                "max_receipt_age_seconds", "public_keys", "allow_trial_receipts", "clock",
+                "compact_evidence", "provider_key", "provider_name", "block_store", "block_store_arguments",
             },
         )
         for name in dir(provenance_module):

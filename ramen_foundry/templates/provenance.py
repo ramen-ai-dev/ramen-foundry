@@ -199,6 +199,22 @@ class ProvenanceGateAgent(GovernedToolAgent):
     Receipts issued by the keyless public trial (ids starting ``trial_``) are not
     accepted as evidence unless ``allow_trial_receipts=True``.
 
+    ``clock`` returns the current time in seconds since the epoch and decides
+    which receipts are fresh. ``None`` (the default) uses ``time.time``. Inject a
+    fixed clock to replay recorded receipts deterministically, long after they
+    would have aged out of ``max_receipt_age_seconds``.
+
+    ``compact_evidence`` (default ``False``) changes what is evaluated and handed
+    to the tool, never what is verified. Every receipt is still checked in full
+    first. When it is ``True``, each ``evidence`` item is replaced by the facts
+    read from the verified signed bytes: ``receipt_id``, ``kid``, ``issued_at``,
+    ``payload_hash`` and ``verified: True``. The raw signature and the repeated
+    canonical payload are left out, so a call with one or two receipts stays
+    small enough for the keyless trial's 2,048-byte request limit. The gate's own
+    receipt then binds the compact list, so keep the full receipts wherever your
+    records require them. The evaluated, bound and executed arguments stay
+    identical.
+
     Only Schema V5 Ed25519 receipts count as evidence. There is deliberately no
     way to substitute another verifier, and no stored or remote lesson or lookup
     is consulted.
@@ -218,11 +234,17 @@ class ProvenanceGateAgent(GovernedToolAgent):
         max_receipt_age_seconds: float = DEFAULT_MAX_RECEIPT_AGE_SECONDS,
         public_keys: Mapping[str, str] | None = None,
         allow_trial_receipts: bool = False,
+        clock: Callable[[], float] | None = None,
+        compact_evidence: bool = False,
         provider_key: str | None = None,
         provider_name: str | None = None,
         block_store: BlockStore | None = None,
         block_store_arguments: bool = True,
     ) -> None:
+        if clock is not None and not callable(clock):
+            raise ValueError("clock must be a callable that returns the current time in seconds, or None")
+        if not isinstance(compact_evidence, bool):
+            raise ValueError("compact_evidence must be True or False")
         if (
             isinstance(min_evidence, bool)
             or not isinstance(min_evidence, int)
@@ -236,9 +258,11 @@ class ProvenanceGateAgent(GovernedToolAgent):
             raise ValueError("token_required_record_types must contain only non-blank strings")
         self._record_types = record_types
         self._min_evidence = min_evidence
+        self._compact_evidence = compact_evidence
         self._verifier = ReceiptEvidenceVerifier(
             public_keys,
             max_age_seconds=max_receipt_age_seconds,
+            clock=clock if clock is not None else time.time,
             allow_trial_receipts=allow_trial_receipts,
         )
         self._max_age = float(max_receipt_age_seconds)
@@ -309,6 +333,17 @@ class ProvenanceGateAgent(GovernedToolAgent):
         if problem is not None:
             raise ValueError(problem)
         arguments = dict(invocation.arguments)
+        if self._compact_evidence:
+            arguments["evidence"] = [
+                {
+                    "receipt_id": item.receipt_id,
+                    "kid": item.kid,
+                    "issued_at": item.issued_at,
+                    "payload_hash": item.payload_sha256,
+                    "verified": True,
+                }
+                for item in verified
+            ]
         kids = sorted({item.kid for item in verified})
         arguments["verifier_report"] = {
             "issuer": f"ramen-ai Schema V5 receipt verifier (kid {', '.join(kids)})",

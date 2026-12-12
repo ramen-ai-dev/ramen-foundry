@@ -573,6 +573,10 @@ Evidence is accepted only from Schema V5 receipts, verified locally against the 
 
 Receipts from the keyless trial (ids starting `trial_`) are not accepted as evidence unless you pass `allow_trial_receipts=True` to `ProvenanceGateAgent` or `ReceiptEvidenceVerifier`.
 
+**Injectable clock.** `clock=` takes a callable that returns the current time in seconds since the epoch. The default, `None`, uses `time.time`. Pass a fixed clock to replay recorded receipts deterministically after they would have passed `max_receipt_age_seconds`. `ReceiptEvidenceVerifier` takes the same `clock`.
+
+**Compact evidence.** `compact_evidence=True` (default `False`) still verifies every receipt in full. It then evaluates, binds and hands the tool a compact `evidence` list in place of the raw receipts: one `{"receipt_id", "kid", "issued_at", "payload_hash", "verified": true}` entry per receipt. The derived `verifier_report` is the same in both modes. A one-receipt submission is about 1,300 bytes as a request body (about 2,000 with raw receipts) and a two-receipt submission about 1,700 (about 3,000), so both fit the keyless trial's 2,048-byte limit. The gate's own receipt binds the compact list, so keep the full receipts in your own records.
+
 Run it: `python examples/provenance_gate_demo.py` (self-attestation and a tampered receipt blocked locally, a batch blocked by the bundle, and a bound filing allowed). With `--trial` and no key it runs Stage 1 only, because its evidence exceeds the trial's 2,048-byte request limit.
 
 ### hrtech
