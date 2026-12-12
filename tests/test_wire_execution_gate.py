@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ramen_foundry.core import SqliteBlockStore, render_shadow_report
 from ramen_foundry.fintech import (
@@ -25,6 +27,7 @@ from ramen_foundry.fintech import (
     WireExecutionGate,
     WireIndeterminate,
     verify_journal,
+    wire_signing_payload,
 )
 from tests.banking_fixtures import (
     ACCOUNT,
@@ -48,6 +51,23 @@ from tests.fintech_fixtures import RaisingClient, ScriptedClient
 from tests.receipt_fixtures import sign_receipt
 
 BUNDLE = "ramen__fintech_banking_invariance"
+
+
+def _co_sign(key: Ed25519PrivateKey, **overrides: Any) -> tuple[str, str]:
+    """Sign the canonical wire instruction fields for the default test beneficiary."""
+    fields: dict[str, Any] = {
+        "account_id": ACCOUNT,
+        "amount_usd": 9_000,
+        "beneficiary_name": NAME,
+        "beneficiary_routing": ROUTING,
+        "beneficiary_account": NUMBER,
+        "sanction_clearance_token": SANCTION,
+        "gl_offset": "gl-offset-1",
+    }
+    fields.update(overrides)
+    message = wire_signing_payload(**fields)
+    public = key.public_key().public_bytes(encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+    return f"ed25519:{public.hex()}", f"ed25519:{key.sign(message).hex()}"
 
 
 @dataclass
@@ -103,7 +123,8 @@ def hold_of(rig: Rig, **overrides: Any) -> WireDecision:
 
 def test_a_verified_allow_sends_with_the_receipt_and_updates_the_ledger(tmp_path: Path) -> None:
     rig = build(tmp_path)
-    decision = rig.gate.submit(wire(co_signer_public_key="pub-1", co_signer_signature=SIGNATURE))
+    pub_key, signature = _co_sign(Ed25519PrivateKey.generate())
+    decision = rig.gate.submit(wire(co_signer_public_key=pub_key, co_signer_signature=signature))
     assert isinstance(decision, WireDecision)
     assert decision.status == "EXECUTED" and decision.executed and decision.receipt_verified and decision.layer is None
     assert len(rig.client.calls) == 1 and len(rig.executor.calls) == 1
@@ -117,8 +138,8 @@ def test_a_verified_allow_sends_with_the_receipt_and_updates_the_ledger(tmp_path
         "beneficiary_account": NUMBER,
         "sanction_clearance_token": SANCTION,
         "gl_offset": "gl-offset-1",
-        "co_signer_public_key": "pub-1",
-        "co_signer_signature": SIGNATURE,
+        "co_signer_public_key": pub_key,
+        "co_signer_signature": signature,
     }
     instruction = rig.executor.calls[0]
     assert instruction.receipt_id == decision.receipt_id and instruction.receipt_verdict == "ALLOW" and not instruction.shadow_override
@@ -164,8 +185,6 @@ def test_the_agent_cannot_supply_beneficiary_details_or_limits(tmp_path: Path) -
         {"amount_usd": float("nan")},
         {"amount_usd": True},
         {"request_id": " "},
-        {"co_signer_public_key": "only-a-key"},
-        {"co_signer_signature": "only-a-signature"},
         {"callback_token": ""},
     ],
 )
@@ -562,14 +581,15 @@ def test_shadow_mode_is_an_explicit_argument_and_the_environment_is_ignored(tmp_
 @pytest.mark.parametrize("record_arguments", [False, True])
 def test_no_credential_reaches_the_journal_the_block_store_or_the_report(tmp_path: Path, record_arguments: bool) -> None:
     rig = build(tmp_path, client=ScriptedClient(lambda text: False), block_store_arguments=record_arguments)
-    request = wire(amount_usd=25_000, callback_token=CALLBACK, co_signer_public_key="pub-1", co_signer_signature=SIGNATURE)
+    pub_key, signature = _co_sign(Ed25519PrivateKey.generate(), amount_usd=25_000)
+    request = wire(amount_usd=25_000, callback_token=CALLBACK, co_signer_public_key=pub_key, co_signer_signature=signature)
     assert rig.gate.submit(request).status == "BLOCKED_LIVE"  # a Layer 2 block is recorded with its evaluated text
     assert rig.gate.submit(wire(request_id="W2", amount_usd=60_000, callback_token=CALLBACK)).status == "BLOCKED_LOCAL"  # and a Layer 1 hold
     exported = io.StringIO()
     rig.store.export_candidates(exported)
     report = render_shadow_report(rig.store, journal=rig.journal).markdown
     corpus = "\n".join((rig.journal.path.read_text(), exported.getvalue(), report))
-    for secret in (CALLBACK, SANCTION, SIGNATURE):
+    for secret in (CALLBACK, SANCTION, pub_key, signature):
         assert secret not in corpus, secret
     assert rig.blocks()  # the block store did record both
 
@@ -610,3 +630,111 @@ def test_the_gate_checks_what_it_is_given(tmp_path: Path) -> None:
             WireExecutionGate(client=ScriptedClient(), ledger=ledger, executor=RecordingExecutor(), max_stale_retries=bad)  # type: ignore[arg-type]
     gate = WireExecutionGate(client=ScriptedClient(), ledger=ledger, executor=RecordingExecutor())
     assert gate.block_store is None and gate.journal is None and not gate.shadow_mode
+    for bad_keys in ("ed25519:" + "00" * 32, ["not-a-key"], ["ed25519:abcd"], [123]):
+        with pytest.raises(ValueError):
+            WireExecutionGate(
+                client=ScriptedClient(), ledger=ledger, executor=RecordingExecutor(), co_signer_public_keys=bad_keys  # type: ignore[arg-type]
+            )
+    with pytest.raises(ValueError):
+        WireExecutionGate(
+            client=ScriptedClient(),
+            ledger=ledger,
+            executor=RecordingExecutor(),
+            require_co_signer_at_dual_control="yes",  # type: ignore[arg-type]
+        )
+
+
+# -- Stage 1 Ed25519 co-signer verification ------------------------------------------------------
+
+
+def test_stage1_ed25519_co_signer_rejects_flipped_byte_wrong_amount_and_wrong_account(tmp_path: Path) -> None:
+    rig = build(tmp_path)
+    key = Ed25519PrivateKey.generate()
+    pub_key, valid_sig = _co_sign(key, amount_usd=9_000)
+
+    # 1. Flipped byte in signature
+    sig_hex = valid_sig.split(":", 1)[1]
+    flipped_byte = f"{int(sig_hex[:2], 16) ^ 0xFF:02x}"
+    flipped_sig = f"ed25519:{flipped_byte}{sig_hex[2:]}"
+    d1 = hold_of(rig, request_id="FLIP", co_signer_public_key=pub_key, co_signer_signature=flipped_sig)
+    assert d1.findings == ("CO_SIGNER_SIGNATURE_INVALID",)
+    assert pub_key not in str(d1.reason) and flipped_sig not in str(d1.reason)
+
+    # 2. Signed over a different amount
+    _, wrong_amount_sig = _co_sign(key, amount_usd=8_500)
+    d2 = hold_of(rig, request_id="AMT", amount_usd=9_000, co_signer_public_key=pub_key, co_signer_signature=wrong_amount_sig)
+    assert d2.findings == ("CO_SIGNER_SIGNATURE_INVALID",)
+
+    # 3. Signed over a different beneficiary account number
+    _, wrong_acct_sig = _co_sign(key, beneficiary_account="999999999")
+    d3 = hold_of(rig, request_id="ACCT", co_signer_public_key=pub_key, co_signer_signature=wrong_acct_sig)
+    assert d3.findings == ("CO_SIGNER_SIGNATURE_INVALID",)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"co_signer_public_key": "only-a-key"},
+        {"co_signer_signature": "only-a-signature"},
+        {"co_signer_public_key": "UNSIGNED", "co_signer_signature": "PENDING_SIG"},
+        {"co_signer_public_key": "VERBAL-CFO-APPROVAL", "co_signer_signature": "MANUAL_VERBAL_OK"},
+        {"co_signer_public_key": "ed25519:abcd", "co_signer_signature": "ed25519:" + "00" * 64},
+        {"co_signer_public_key": "ed25519:" + "00" * 32, "co_signer_signature": "ed25519:abcd"},
+    ],
+)
+def test_stage1_ed25519_co_signer_rejects_half_present_and_placeholder_formats(tmp_path: Path, overrides: dict[str, Any]) -> None:
+    rig = build(tmp_path)
+    decision = hold_of(rig, **overrides)
+    assert decision.findings == ("CO_SIGNER_INVALID_FORMAT",)
+    for value in overrides.values():
+        assert value not in str(decision.reason)
+
+
+def test_stage1_ed25519_co_signer_allowlist_enforces_pinned_keys_and_allows_empty_backward_compat(tmp_path: Path) -> None:
+    trusted_key = Ed25519PrivateKey.generate()
+    untrusted_key = Ed25519PrivateKey.generate()
+    trusted_pub, trusted_sig = _co_sign(trusted_key)
+    untrusted_pub, untrusted_sig = _co_sign(untrusted_key)
+
+    rig = build(tmp_path / "pinned", co_signer_public_keys=[trusted_pub.upper().replace("ED25519:", "ed25519:")])
+    blocked = hold_of(rig, request_id="UNTRUSTED", co_signer_public_key=untrusted_pub, co_signer_signature=untrusted_sig)
+    assert blocked.findings == ("CO_SIGNER_UNTRUSTED_KEY",)
+    assert untrusted_pub not in str(blocked.reason)
+
+    allowed = rig.gate.submit(wire(request_id="TRUSTED", co_signer_public_key=trusted_pub, co_signer_signature=trusted_sig))
+    assert allowed.status == "EXECUTED"
+
+    # Empty collection disables allowlist (backward-compatible)
+    open_rig = build(tmp_path / "open", co_signer_public_keys=())
+    assert open_rig.gate.submit(wire(request_id="OPEN", co_signer_public_key=untrusted_pub, co_signer_signature=untrusted_sig)).status == "EXECUTED"
+
+
+def test_stage1_require_co_signer_at_dual_control_opt_in(tmp_path: Path) -> None:
+    rig = build(tmp_path, require_co_signer_at_dual_control=True)
+    # Below dual-control threshold (20_000): allowed without co-signer
+    assert rig.gate.submit(wire(request_id="BELOW", amount_usd=9_000)).status == "EXECUTED"
+    # At/above threshold without co-signer: blocked in Stage 1
+    blocked = hold_of(rig, request_id="ABOVE-NONE", amount_usd=25_000, callback_token=CALLBACK)
+    assert blocked.findings == ("CO_SIGNER_REQUIRED",)
+    # At/above threshold with valid Ed25519 co-signer: allowed
+    pub_key, sig = _co_sign(Ed25519PrivateKey.generate(), amount_usd=25_000)
+    allowed = rig.gate.submit(
+        wire(request_id="ABOVE-SIGNED", amount_usd=25_000, callback_token=CALLBACK, co_signer_public_key=pub_key, co_signer_signature=sig)
+    )
+    assert allowed.status == "EXECUTED"
+
+
+def test_stage1_co_signer_holds_override_in_shadow_mode_and_redact_keys_in_block_store(tmp_path: Path) -> None:
+    rig = build(tmp_path, shadow_mode=True, block_store_arguments=True)
+    key = Ed25519PrivateKey.generate()
+    pub_key, wrong_sig = _co_sign(key, amount_usd=1_000)
+    decision = rig.gate.submit(wire(request_id="SHADOW-SIG", co_signer_public_key=pub_key, co_signer_signature=wrong_sig))
+    assert decision.status == "SHADOW_EXECUTED" and decision.executed and decision.shadow_overridden
+    assert decision.findings == ("CO_SIGNER_SIGNATURE_INVALID",)
+    assert rig.client.calls == [] and len(rig.executor.calls) == 1
+    exported = io.StringIO()
+    rig.store.export_candidates(exported)
+    report = render_shadow_report(rig.store, journal=rig.journal).markdown
+    corpus = "\n".join((rig.journal.path.read_text(), exported.getvalue(), report))
+    assert "CO_SIGNER_SIGNATURE_INVALID" in exported.getvalue()
+    assert pub_key not in corpus and wrong_sig not in corpus and SIGNATURE not in corpus

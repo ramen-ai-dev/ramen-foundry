@@ -15,6 +15,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
+    from .banking_evidence import wire_signing_payload
     from .banking_ledger import BankingLedger
     from .banking_models import (
         BeneficiaryRecord,
@@ -180,6 +181,7 @@ _SOURCES: dict[str, str] = {
     "parse_vault_request": ".vault_guard",
     "parse_wire_request": ".banking_models",
     "verify_journal": ".journal",
+    "wire_signing_payload": ".banking_evidence",
 }
 __all__ = sorted(_SOURCES)
 

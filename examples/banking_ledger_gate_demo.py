@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import os
 import shutil
 import sys
@@ -63,6 +62,7 @@ from ramen_foundry.fintech import (
     WireResult,
     parse_wire_request,
     verify_journal,
+    wire_signing_payload,
 )
 
 try:  # Supports both direct execution and imports from repository tests.
@@ -208,7 +208,7 @@ SIGNED_FIELDS = (
 
 def co_sign(key: Ed25519PrivateKey, fields: Mapping[str, Any]) -> tuple[str, str]:
     """An Ed25519 co-signer's public key and signature over the instruction. The host owns real key custody."""
-    message = json.dumps({name: fields[name] for name in SIGNED_FIELDS}, sort_keys=True, separators=(",", ":")).encode()
+    message = wire_signing_payload(**{name: fields[name] for name in SIGNED_FIELDS})
     public = key.public_key().public_bytes(encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
     return f"ed25519:{public.hex()}", f"ed25519:{key.sign(message).hex()}"
 

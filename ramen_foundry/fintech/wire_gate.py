@@ -23,7 +23,7 @@ through ``ramen_foundry.fintech`` for lazy access.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol, runtime_checkable
@@ -31,18 +31,27 @@ from typing import Any, Protocol, runtime_checkable
 from ramen_ai import RamenClient
 
 from ramen_foundry.core.block_store import BlockStore
+from ramen_foundry.core.scrub import REDACTED
 
 from ._banking_agent import BankingGateAgent, check_gate_options
 from ._dispatch import Marker, VerdictCapture, capturing, classify_stage, evaluated_payload
 from ._engine import Authorization, Ctx, Decision, DecisionStatus, Engine, ExecutionIndeterminate
 from ._money import decimal_text
-from .banking_evidence import WireHydrated, WireHydrationPolicy, hydrate_wire
+from .banking_evidence import WireHydrated, WireHydrationPolicy, hydrate_wire, normalize_co_signer_public_keys
 from .banking_ledger import BankingLedger
 from .banking_models import WIRE_TOOL, BeneficiaryRecord, WireRequest, WireSnapshot, parse_wire_request
 from .holds import INVALID_REQUEST, LEDGER_UNAVAILABLE
 from .journal import DecisionJournal, canonical_json, digest
 
 COMPONENT = "wire_execution_gate"
+
+
+def _redact_co_signer_key(arguments: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a shallow copy with any non-null ``co_signer_public_key`` replaced by ``REDACTED``."""
+    copy = dict(arguments)
+    if copy.get("co_signer_public_key") is not None:
+        copy["co_signer_public_key"] = REDACTED
+    return copy
 
 
 class WireIndeterminate(ExecutionIndeterminate):
@@ -105,6 +114,8 @@ class WireExecutionGate:
         velocity_window_hours: float = 24.0,
         max_ledger_age: timedelta | None = None,
         require_synced: bool = True,
+        co_signer_public_keys: Collection[str] | None = None,
+        require_co_signer_at_dual_control: bool = False,
         allow_trial_receipts: bool = False,
         max_stale_retries: int = 1,
         provider_key: str | None = None,
@@ -119,8 +130,14 @@ class WireExecutionGate:
         check_gate_options(
             journal=journal,
             max_stale_retries=max_stale_retries,
-            flags={"shadow_mode": shadow_mode, "allow_trial_receipts": allow_trial_receipts, "require_synced": require_synced},
+            flags={
+                "shadow_mode": shadow_mode,
+                "allow_trial_receipts": allow_trial_receipts,
+                "require_synced": require_synced,
+                "require_co_signer_at_dual_control": require_co_signer_at_dual_control,
+            },
         )
+        allowed_co_signers = normalize_co_signer_public_keys(co_signer_public_keys)
         if isinstance(velocity_window_hours, bool) or not isinstance(velocity_window_hours, (int, float)) or velocity_window_hours <= 0:
             raise ValueError("velocity_window_hours must be a positive number of hours")
         self._ledger = ledger
@@ -129,7 +146,12 @@ class WireExecutionGate:
         self._retries = max_stale_retries
         self._public_keys = dict(public_keys) if public_keys is not None else None
         self._clock = clock or (lambda: datetime.now(timezone.utc))
-        self._policy = WireHydrationPolicy(max_ledger_age=max_ledger_age, require_synced=require_synced)
+        self._policy = WireHydrationPolicy(
+            max_ledger_age=max_ledger_age,
+            require_synced=require_synced,
+            co_signer_public_keys=allowed_co_signers,
+            require_co_signer_at_dual_control=require_co_signer_at_dual_control,
+        )
         self._capture = VerdictCapture(client)
         self._marker = Marker(WIRE_TOOL)
         # The agent gets no block store: the engine records every hold and block, once.
@@ -233,7 +255,7 @@ class WireExecutionGate:
         hydrated = hydrate_wire(request, snapshot, self._policy, self._clock())
         if hydrated.hold is not None:
             hold = hydrated.hold
-            self._engine.record_hold(WIRE_TOOL, request.arguments(), hold.code, hold.detail)
+            self._engine.record_hold(WIRE_TOOL, _redact_co_signer_key(request.arguments()), hold.code, hold.detail)
             if self._engine.shadow and hold.overridable:
                 return self._release(request, snapshot, hydrated, ctx, None, started, (hold.code,), hold.detail)
             return self._finish(started, "BLOCKED_LOCAL", ctx, reason=hold.detail, layer=1, findings=(hold.code,))
@@ -252,7 +274,8 @@ class WireExecutionGate:
             payload=payload,
             public_keys=self._public_keys,
         )
-        self._engine.record_stage(WIRE_TOOL, evidence, payload, stage, self._capture.last)
+        scrubbed_evidence = _redact_co_signer_key(evidence)
+        self._engine.record_stage(WIRE_TOOL, scrubbed_evidence, evaluated_payload(WIRE_TOOL, scrubbed_evidence), stage, self._capture.last)
         decision = self._engine.route(
             stage,
             ctx,

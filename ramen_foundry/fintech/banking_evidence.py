@@ -1,22 +1,28 @@
-"""Layer 1 for the banking gates: ledger snapshots become bundle evidence, or a hold (standard library only).
+"""Layer 1 for the banking gates: ledger snapshots become bundle evidence, or a hold.
 
-Pure functions. Every figure and every beneficiary detail in the wire evidence comes from the snapshot; nothing
-the requesting agent says about balances, limits, routing or account numbers is read. A missing record is a
-hold, never an assumed zero. The adverse-action checks compare the request with caller-supplied catalogs: this
-module carries no reason code, no prohibited attribute and no limit of its own.
+Pure functions (no LangGraph). Every figure and every beneficiary detail in the wire evidence comes from the snapshot;
+nothing the requesting agent says about balances, limits, routing or account numbers is read. A missing record is a
+hold, never an assumed zero. Supplied Ed25519 co-signer signatures are verified deterministically over the hydrated
+canonical wire payload. The adverse-action checks compare the request with caller-supplied catalogs: this module
+carries no reason code, no prohibited attribute and no limit of its own.
 """
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from ramen_foundry.core.block_store import normalize_timestamp, utc_timestamp
 
-from ._money import exact_float
-from .banking_models import CallbackRecord, NoticeRequest, NoticeSnapshot, WireRequest, WireSnapshot
+from ._money import exact_float, to_decimal
+from .banking_models import BeneficiaryRecord, CallbackRecord, NoticeRequest, NoticeSnapshot, WireRequest, WireSnapshot
 from .holds import AMOUNT_NOT_REPRESENTABLE, Hold, state_hold
 from .models import normalize_key
 
@@ -32,6 +38,23 @@ CALLBACK_REPLAYED = "CALLBACK_REPLAYED"
 CALLBACK_EXPIRED = "CALLBACK_EXPIRED"
 CALLBACK_NOT_VERIFIED = "CALLBACK_NOT_VERIFIED"
 CALLBACK_BINDING_MISMATCH = "CALLBACK_BINDING_MISMATCH"
+CO_SIGNER_REQUIRED = "CO_SIGNER_REQUIRED"
+CO_SIGNER_INVALID_FORMAT = "CO_SIGNER_INVALID_FORMAT"
+CO_SIGNER_UNTRUSTED_KEY = "CO_SIGNER_UNTRUSTED_KEY"
+CO_SIGNER_SIGNATURE_INVALID = "CO_SIGNER_SIGNATURE_INVALID"
+
+WIRE_SIGNED_FIELDS: tuple[str, ...] = (
+    "account_id",
+    "amount_usd",
+    "beneficiary_name",
+    "beneficiary_routing",
+    "beneficiary_account",
+    "sanction_clearance_token",
+    "gl_offset",
+)
+
+_ED25519_PUBLIC_KEY = re.compile(r"^ed25519:([0-9a-fA-F]{64})$")
+_ED25519_SIGNATURE = re.compile(r"^ed25519:([0-9a-fA-F]{128})$")
 
 UNKNOWN_MODEL = "UNKNOWN_MODEL"
 REASON_CODES_MISSING = "REASON_CODES_MISSING"
@@ -54,6 +77,94 @@ class WireHydrationPolicy:
 
     max_ledger_age: timedelta | None = None
     require_synced: bool = True
+    co_signer_public_keys: frozenset[str] | None = None
+    require_co_signer_at_dual_control: bool = False
+
+
+def wire_signing_payload(
+    *,
+    account_id: str,
+    amount_usd: Decimal | int | float | str,
+    beneficiary_name: str,
+    beneficiary_routing: str,
+    beneficiary_account: str,
+    sanction_clearance_token: str,
+    gl_offset: str,
+) -> bytes:
+    """Return the canonical UTF-8 JSON bytes signed by an Ed25519 wire co-signer."""
+    payload = {
+        "account_id": account_id,
+        "amount_usd": exact_float(to_decimal(amount_usd)),
+        "beneficiary_name": beneficiary_name,
+        "beneficiary_routing": beneficiary_routing,
+        "beneficiary_account": beneficiary_account,
+        "sanction_clearance_token": sanction_clearance_token,
+        "gl_offset": gl_offset,
+    }
+    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def normalize_co_signer_public_keys(keys: Collection[str] | None) -> frozenset[str] | None:
+    """Validate and normalize an optional allowlist of ``ed25519:<64-hex>`` co-signer public keys."""
+    if keys is None:
+        return None
+    if isinstance(keys, (str, bytes)):
+        raise ValueError("co_signer_public_keys must be a collection of ed25519 public keys, not one string")
+    normalized: set[str] = set()
+    for item in keys:
+        if not isinstance(item, str):
+            raise ValueError("co_signer_public_keys must contain valid ed25519 public keys")
+        match = _ED25519_PUBLIC_KEY.fullmatch(item.strip())
+        if match is None:
+            raise ValueError("co_signer_public_keys must contain valid ed25519 public keys")
+        hex_key = match.group(1).lower()
+        try:
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(hex_key))
+        except ValueError as error:
+            raise ValueError("co_signer_public_keys must contain valid ed25519 public keys") from error
+        normalized.add(f"ed25519:{hex_key}")
+    return frozenset(normalized) if normalized else None
+
+
+def _co_signer_hold(
+    request: WireRequest,
+    beneficiary: BeneficiaryRecord,
+    policy: WireHydrationPolicy,
+    *,
+    dual_control: bool,
+) -> Hold | None:
+    public_key, signature = request.co_signer_public_key, request.co_signer_signature
+    if public_key is None and signature is None:
+        if dual_control and policy.require_co_signer_at_dual_control:
+            return Hold(CO_SIGNER_REQUIRED, "The wire needs an Ed25519 co-signer signature and none was presented.")
+        return None
+    if public_key is None or signature is None:
+        return Hold(CO_SIGNER_INVALID_FORMAT, "The co-signer public key and signature must both be present in ed25519 hex format.")
+    key_match = _ED25519_PUBLIC_KEY.fullmatch(public_key)
+    sig_match = _ED25519_SIGNATURE.fullmatch(signature)
+    if key_match is None or sig_match is None:
+        return Hold(CO_SIGNER_INVALID_FORMAT, "The co-signer public key or signature is not in valid ed25519 hex format.")
+    key_hex = key_match.group(1).lower()
+    if policy.co_signer_public_keys and f"ed25519:{key_hex}" not in policy.co_signer_public_keys:
+        return Hold(CO_SIGNER_UNTRUSTED_KEY, "The co-signer public key is not in the configured allowlist.")
+    try:
+        verifier = Ed25519PublicKey.from_public_bytes(bytes.fromhex(key_hex))
+    except ValueError:
+        return Hold(CO_SIGNER_INVALID_FORMAT, "The co-signer public key or signature is not in valid ed25519 hex format.")
+    message = wire_signing_payload(
+        account_id=beneficiary.account_id,
+        amount_usd=request.amount_usd,
+        beneficiary_name=beneficiary.beneficiary_name,
+        beneficiary_routing=beneficiary.routing_number,
+        beneficiary_account=beneficiary.account_number,
+        sanction_clearance_token=request.sanction_clearance_token,
+        gl_offset=request.gl_offset,
+    )
+    try:
+        verifier.verify(bytes.fromhex(sig_match.group(1)), message)
+    except InvalidSignature:
+        return Hold(CO_SIGNER_SIGNATURE_INVALID, "The co-signer signature does not verify against the wire instruction.")
+    return None
 
 
 @dataclass(frozen=True)
@@ -123,6 +234,9 @@ def hydrate_wire(request: WireRequest, snapshot: WireSnapshot, policy: WireHydra
         hold = _callback_hold(request, callback, stamp)
         if hold is not None:
             return WireHydrated(None, hold)
+    co_signer_hold = _co_signer_hold(request, beneficiary, policy, dual_control=dual_control)
+    if co_signer_hold is not None:
+        return WireHydrated(None, co_signer_hold)
     evidence: dict[str, Any] = {
         "account_id": beneficiary.account_id,
         "amount_usd": amount,

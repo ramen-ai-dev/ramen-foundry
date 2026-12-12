@@ -23,8 +23,8 @@ WIRE_TOOL = "dispatch_wire"
 NOTICE_TOOL = "issue_credit_adverse_action"
 BANKING_TOOLS: tuple[str, ...] = (WIRE_TOOL, NOTICE_TOOL)
 
-# Request fields that carry a credential or a signature. They stay out of every digest the journal keeps.
-SECRET_WIRE_FIELDS: tuple[str, ...] = ("sanction_clearance_token", "co_signer_signature", "callback_token")
+# Request fields that carry a credential, key or signature. They stay out of every digest the journal keeps.
+SECRET_WIRE_FIELDS: tuple[str, ...] = ("sanction_clearance_token", "co_signer_public_key", "co_signer_signature", "callback_token")
 
 MAX_REASON_CODES = 32
 MAX_ATTRIBUTIONS = 64
@@ -153,8 +153,6 @@ def parse_wire_request(value: WireRequest | Mapping[str, Any]) -> WireRequest:
         raise ValueError(f"missing request field: {missing[0]}")
     fields: dict[str, Any] = {name: required_text(name, data[name]) for name in _WIRE_REQUIRED}
     optional = {name: _optional_text(name, data.get(name)) for name in _WIRE_OPTIONAL}
-    if (optional["co_signer_public_key"] is None) != (optional["co_signer_signature"] is None):
-        raise ValueError("co_signer_public_key and co_signer_signature must be given together")
     amount = to_decimal(data["amount_usd"])
     if amount <= 0:
         raise ValueError("amount_usd must be positive")

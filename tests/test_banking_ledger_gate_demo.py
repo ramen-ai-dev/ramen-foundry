@@ -227,7 +227,7 @@ def test_the_scenario_four_co_signature_verifies_over_the_evaluated_instruction(
     request = parse_wire_request(demo.wire_request("W", demo.BEN_CLEARED, demo.WIRE_USD, callback=demo.CALLBACK_TOKEN, co_signer=Ed25519PrivateKey.generate()))
     evidence = hydrate_wire(request, ledger.wire_snapshot(request), WireHydrationPolicy(), demo.datetime.now(demo.timezone.utc)).evidence
     assert evidence is not None and evidence["amount_usd"] > 10_000  # above the bundle's own dual-control threshold
-    message = demo.json.dumps({name: evidence[name] for name in demo.SIGNED_FIELDS}, sort_keys=True, separators=(",", ":")).encode()
+    message = demo.wire_signing_payload(**{name: evidence[name] for name in demo.SIGNED_FIELDS})
     public = Ed25519PublicKey.from_public_bytes(bytes.fromhex(evidence["co_signer_public_key"].removeprefix("ed25519:")))
     public.verify(bytes.fromhex(evidence["co_signer_signature"].removeprefix("ed25519:")), message)  # raises on a mismatch
     ledger.close()

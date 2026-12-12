@@ -32,27 +32,18 @@ pandas is missing. It does not import LangGraph.
 
 ## API key
 
-Get a ramen ai API key at [ramenai.dev/pricing](https://ramenai.dev/pricing). The
-Free Starter tier (1,000 evaluations per month, BYOK) includes the Core IT
-Security bundle.
+Request **Evaluation Access** or **Enterprise & Foundry (Custom)** credentials at [ramenai.dev/pricing](https://ramenai.dev/pricing). Keyless trial mode (`trial=True`) also runs without an API key for small samples.
 
 ## Configuration / BYOK
 
 ```bash
 export RAMEN_API_KEY=ramen_ak_...   # required, except with trial=True
-export OPENAI_API_KEY=sk-...        # Starter/Professional BYOK
+export OPENAI_API_KEY=sk-...        # BYOK provider key (omit on managed Enterprise & Foundry)
 ```
 
-`RAMEN_API_KEY` authenticates the evaluation request. The Starter and
-Professional tiers also require an LLM provider key. The module reads
-`OPENAI_API_KEY` at evaluation time and `ramen-ai-core` forwards it as the
-`X-Provider-Key` header. Without a provider key, those tiers return
-`402 Payment Required`.
+`RAMEN_API_KEY` authenticates the evaluation request. Evaluation Access and BYOK deployments also require an LLM provider key; the module reads `OPENAI_API_KEY` at evaluation time and `ramen-ai-core` forwards it as the `X-Provider-Key` header. Without a provider key on BYOK deployments, requests return `402 Payment Required`.
 
-Pass `provider_name="anthropic"`, `"google"`, `"synthetic"`, or
-`"hyperbolic"` with the corresponding `provider_key` when OpenAI is not the
-provider. Enterprise tiers use platform-managed provider keys and do not need
-`OPENAI_API_KEY`.
+Pass `provider_name="anthropic"`, `"google"`, `"synthetic"`, or `"hyperbolic"` with the corresponding `provider_key` when OpenAI is not the provider. Enterprise & Foundry (Custom) deployments can use platform-managed provider keys and do not need `OPENAI_API_KEY`.
 
 Credentials are read from environment variables or passed at runtime. Never
 store them in source code, notebooks, CSV files, or committed configuration.
