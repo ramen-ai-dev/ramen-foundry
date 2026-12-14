@@ -117,6 +117,12 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         WireExecutor,
         WireRequest,
     )
+    from .harness import (
+        BrainHarness,
+        FoundryMemoryPort,
+        HttpOpenAiLlmAdapter,
+        SqliteCheckpointStore,
+    )
     from .trial import TrialComplianceClient, describe_trial_limit
 
 _CORE_NAMES = frozenset(
@@ -189,6 +195,14 @@ _FINTECH_NAMES = frozenset(
         "WireRequest",
     )
 )
+_HARNESS_NAMES = frozenset(
+    (
+        "BrainHarness",
+        "FoundryMemoryPort",
+        "HttpOpenAiLlmAdapter",
+        "SqliteCheckpointStore",
+    )
+)
 _TRIAL_NAMES = frozenset(("TrialComplianceClient", "describe_trial_limit"))
 _TEMPLATE_NAMES = frozenset(
     (
@@ -250,6 +264,7 @@ __all__ = [
     "BlockRecorder",
     "BlockStore",
     "BlockStoreError",
+    "BrainHarness",
     "ClaimAdjudicationRequest",
     "ClaimDecision",
     "ClaimEvidence",
@@ -276,8 +291,10 @@ __all__ = [
     "ExclusionHit",
     "ExclusionRule",
     "ExclusionRuleSet",
+    "FoundryMemoryPort",
     "GateDecision",
     "GovernedToolAgent",
+    "HttpOpenAiLlmAdapter",
     "INDUSTRIAL_IOT_ACTUATION_INVARIANCE_BUNDLE_ID",
     "IndustrialAutomationAgent",
     "InspectionEvidence",
@@ -318,6 +335,7 @@ __all__ = [
     "SpendLedger",
     "SqliteBankingLedger",
     "SqliteBlockStore",
+    "SqliteCheckpointStore",
     "SqliteClaimsLedger",
     "SqliteSpendLedger",
     "ToolInvocation",
@@ -340,12 +358,14 @@ __all__ = [
     "verify_journal",
 ]
 
-__version__ = "0.4.2"
+__version__ = "0.5.0"
 
 
 def __getattr__(name: str) -> Any:
     if name in _CORE_NAMES:
         module = import_module(".core", __name__)
+    elif name in _HARNESS_NAMES:
+        module = import_module(".harness", __name__)
     elif name in _TEMPLATE_NAMES:
         module = import_module(".templates", __name__)
     elif name in _FINTECH_NAMES:

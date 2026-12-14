@@ -861,6 +861,31 @@ from ramen_foundry import (
 
 `ToolInvocation` contains a non-empty `name`, an `arguments` dictionary, and a non-empty `tool_call_id`. `RamenToolNode`, `RamenSteerNode`, and `RamenGovernedNode` accept explicit `policy_ids`, `bundle_ids`, or both; at least one scope is required.
 
+## Framework-independent `BrainHarness`
+
+`ramen_foundry.harness` ships a synchronous orchestration core with zero LangGraph or `langchain_core` imports. Core entrypoints are lazy-exported at the top level via PEP 562 (`BrainHarness`, `SqliteCheckpointStore`, `HttpOpenAiLlmAdapter`, `FoundryMemoryPort`), and the full typed contract set lives under `ramen_foundry.harness`.
+
+- **6-mechanic loop (`BrainHarness`)**: state hydration, tool masking, bounded pre-steering + procedural lesson recall, Layer 0/1/2 validation & verified receipt authorization, oscillation escalation, pre-execution state-drift halt, and cross-turn idempotency replay via `SqliteCheckpointStore.has_executed()`.
+- **Digest-only SQLite checkpoints (`SqliteCheckpointStore`)**: `0o700` directory, `0o600` SQLite WAL database storing `(run_id, seq, state_hash, action_hash, receipt_id, created_at)` only.
+- **Provider-agnostic adapter (`HttpOpenAiLlmAdapter`)**: enforces HTTPS or explicit loopback (`127.0.0.1`, `localhost`, `::1`), accepts `api_key` or caller-named `api_key_env`, and defaults to JSON tool calling with opt-in `parse_xml_tool_calls=True`.
+- **Memory bridge (`FoundryMemoryPort`)**: scrubs secrets and PII before recording to `SqliteBlockStore`, recalls procedural directives only, and flushes batches via `ramen-ai-core>=0.3.6` `MemoryMeshApi.ingest_block_batches()`.
+
+```python
+from ramen_foundry import (
+    BrainHarness,
+    FoundryMemoryPort,
+    HttpOpenAiLlmAdapter,
+    SqliteBlockStore,
+    SqliteCheckpointStore,
+)
+```
+
+Run the offline demonstration without LangGraph or network access:
+
+```bash
+python examples/brain_harness_demo.py --local
+```
+
 ## Live integration tests
 
 `tests/live/` verifies the authorization, eligibility and provenance templates against the production bundles at `https://api.ramenai.dev`. The suite is opt-in and sends about 45 evaluations serially, with 2.5 s spacing and a back-off on HTTP 429. Each verdict case runs three times and passes on a two-of-three majority. `tests/live/test_live_examples.py` also runs each gate demo once. Every live receipt must also verify as Schema V5 Ed25519 under the production pinned keys.
@@ -877,7 +902,7 @@ A plain `pytest` run deselects them (`-m "not live"`).
 | Package | Constraint |
 |---|---:|
 | Python | `>=3.10` |
-| `ramen-ai-core` | `>=0.3.5,<0.5.0` |
+| `ramen-ai-core` | `>=0.3.6,<0.5.0` |
 | `httpx` | `>=0.27.0,<1.0.0` |
 | `cryptography` | `>=42.0.0` |
 | `langgraph` | `==1.2.11` |

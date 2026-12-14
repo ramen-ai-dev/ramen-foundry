@@ -137,7 +137,7 @@ def test_the_package_version_matches_pyproject() -> None:
 def test_the_pyproject_pins_the_expected_extras() -> None:
     text = (ROOT / "pyproject.toml").read_text()
     assert re.search(r'^data = \[\s*"pandas>=2\.2\.3,<3\.0\.0",?\s*\]', text, re.M)
-    assert '"ramen-ai-core>=0.3.5,<0.5.0"' in text
+    assert '"ramen-ai-core>=0.3.6,<0.5.0"' in text
     assert "langgraph" in text  # still a default dependency
 
 
@@ -273,3 +273,49 @@ def test_checked_amount_refuses_negative_and_zero_amounts() -> None:
     for bad, positive in ((-1, False), (0, True), (float("inf"), False)):
         with pytest.raises(ValueError):
             checked_amount("x", bad, positive=positive)
+
+
+def test_the_harness_subpackage_does_not_import_langgraph() -> None:
+    result = run_python(
+        """
+        import sys
+        import ramen_foundry
+        from ramen_foundry import (
+            BrainHarness,
+            FoundryMemoryPort,
+            HttpOpenAiLlmAdapter,
+            SqliteCheckpointStore,
+        )
+        import ramen_foundry.harness
+        import ramen_foundry.harness.contracts
+        import ramen_foundry.harness.checkpoint
+        import ramen_foundry.harness.llm_adapter
+        import ramen_foundry.harness.memory_adapter
+        import ramen_foundry.harness.harness
+        loaded = [
+            m for m in (
+                "langgraph",
+                "langchain_core",
+                "ramen_foundry.core.langgraph_nodes",
+                "ramen_foundry.templates",
+            )
+            if m in sys.modules
+        ]
+        assert not loaded, loaded
+        assert BrainHarness is ramen_foundry.harness.BrainHarness
+        assert SqliteCheckpointStore is ramen_foundry.harness.SqliteCheckpointStore
+        assert HttpOpenAiLlmAdapter is ramen_foundry.harness.HttpOpenAiLlmAdapter
+        assert FoundryMemoryPort is ramen_foundry.harness.FoundryMemoryPort
+        """
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_harness_demo_stays_out_of_wheel_and_sdist() -> None:
+    text = (ROOT / "pyproject.toml").read_text()
+    block = re.search(r"\[tool\.hatch\.build\.targets\.sdist\]\s*(?:#.*\n)*exclude = \[(.*?)\]", text, re.S)
+    assert block is not None
+    excluded = set(re.findall(r'"([^"]+)"', block.group(1)))
+    assert "examples/brain_harness_demo.py" in excluded
+    assert (ROOT / "examples" / "brain_harness_demo.py").is_file()
+    assert not list((ROOT / "ramen_foundry").rglob("brain_harness_demo*"))
