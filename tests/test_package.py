@@ -319,3 +319,15 @@ def test_the_harness_demo_stays_out_of_wheel_and_sdist() -> None:
     assert "examples/brain_harness_demo.py" in excluded
     assert (ROOT / "examples" / "brain_harness_demo.py").is_file()
     assert not list((ROOT / "ramen_foundry").rglob("brain_harness_demo*"))
+
+
+def test_the_healthcare_package_lists_every_lazy_name_and_keeps_demo_out_of_wheel() -> None:
+    from ramen_foundry import healthcare
+
+    assert set(healthcare.__all__) <= set(dir(healthcare))
+    for name in healthcare.__all__:
+        assert getattr(healthcare, name) is not None, name
+    with pytest.raises(AttributeError, match="no attribute 'DoesNotExist'"):
+        healthcare.DoesNotExist  # noqa: B018
+    assert (ROOT / "examples" / "healthcare_ops_gate_demo.py").is_file()
+    assert not list((ROOT / "ramen_foundry").rglob("healthcare_ops_gate_demo*"))

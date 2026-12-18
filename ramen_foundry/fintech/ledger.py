@@ -10,23 +10,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Literal, Protocol, runtime_checkable
 
+from ramen_foundry.core._sqlite import ApprovalUnavailable, DuplicateRequest, LedgerError, StaleSnapshot
+
 from .models import LedgerSnapshot, PaymentRecord, PaymentRequest
-
-
-class LedgerError(RuntimeError):
-    """The ledger could not be opened or used. Raised for an unusable path or a closed ledger."""
-
-
-class StaleSnapshot(LedgerError):
-    """The ledger changed after the snapshot was read; the facts the decision rests on are out of date."""
-
-
-class DuplicateRequest(LedgerError):
-    """A payment with this ``request_id`` is already recorded."""
-
-
-class ApprovalUnavailable(LedgerError):
-    """An approval was already used, is unknown, or was released since the snapshot."""
 
 
 @runtime_checkable

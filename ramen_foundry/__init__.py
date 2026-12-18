@@ -123,6 +123,28 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         HttpOpenAiLlmAdapter,
         SqliteCheckpointStore,
     )
+    from .healthcare import (
+        AllocationDecision,
+        AllocationExecutor,
+        AllocationRequest,
+        ClinicalExchangeExecutor,
+        DataExchangeDecision,
+        DataExchangeRequest,
+        HEALTHCARE_BUNDLE_ID,
+        HealthcareLedger,
+        PhiDataIntegrityGate,
+        PhiFinding,
+        PhiScanResult,
+        PriorAuthDecision,
+        PriorAuthExecutor,
+        PriorAuthGate,
+        PriorAuthRequest,
+        ProxyBiasAllocationGate,
+        SqliteHealthcareLedger,
+        clinician_outcome_hash,
+        redact_safe_harbor_phi,
+        scan_safe_harbor_phi,
+    )
     from .pairs import (
         PairGateConfig,
         PairManifest,
@@ -213,6 +235,30 @@ _HARNESS_NAMES = frozenset(
         "SqliteCheckpointStore",
     )
 )
+_HEALTHCARE_NAMES = frozenset(
+    (
+        "AllocationDecision",
+        "AllocationExecutor",
+        "AllocationRequest",
+        "ClinicalExchangeExecutor",
+        "DataExchangeDecision",
+        "DataExchangeRequest",
+        "HEALTHCARE_BUNDLE_ID",
+        "HealthcareLedger",
+        "PhiDataIntegrityGate",
+        "PhiFinding",
+        "PhiScanResult",
+        "PriorAuthDecision",
+        "PriorAuthExecutor",
+        "PriorAuthGate",
+        "PriorAuthRequest",
+        "ProxyBiasAllocationGate",
+        "SqliteHealthcareLedger",
+        "clinician_outcome_hash",
+        "redact_safe_harbor_phi",
+        "scan_safe_harbor_phi",
+    )
+)
 _PAIRS_NAMES = frozenset(
     (
         "PairGateConfig",
@@ -274,6 +320,9 @@ __all__ = [
     "AUTHORIZATION_GATE_BUNDLE_ID",
     "AdverseActionDecision",
     "AdverseActionSink",
+    "AllocationDecision",
+    "AllocationExecutor",
+    "AllocationRequest",
     "AllowlistCheck",
     "ApprovalBinding",
     "ApprovalEvidence",
@@ -295,9 +344,12 @@ __all__ = [
     "ClaimsAdjudicationGate",
     "ClaimsLedger",
     "ClearanceRecord",
+    "ClinicalExchangeExecutor",
     "CommercialLendingAgent",
     "CorrectionExemplar",
     "CreditAdverseActionGate",
+    "DataExchangeDecision",
+    "DataExchangeRequest",
     "DbShieldAgent",
     "DecisionJournal",
     "DevboxShieldAgent",
@@ -316,6 +368,8 @@ __all__ = [
     "FoundryMemoryPort",
     "GateDecision",
     "GovernedToolAgent",
+    "HEALTHCARE_BUNDLE_ID",
+    "HealthcareLedger",
     "HttpOpenAiLlmAdapter",
     "INDUSTRIAL_IOT_ACTUATION_INVARIANCE_BUNDLE_ID",
     "IndustrialAutomationAgent",
@@ -336,12 +390,20 @@ __all__ = [
     "PaymentRecord",
     "PaymentRequest",
     "PaymentSigner",
+    "PhiDataIntegrityGate",
+    "PhiFinding",
+    "PhiScanResult",
     "PlatformLimits",
     "PlatformSchedule",
     "PolicyCheck",
     "PolicySystemRecord",
     "PreSignVaultGuard",
+    "PriorAuthDecision",
+    "PriorAuthExecutor",
+    "PriorAuthGate",
+    "PriorAuthRequest",
     "ProvenanceGateAgent",
+    "ProxyBiasAllocationGate",
     "RamenGovernedNode",
     "RamenSteerNode",
     "RamenToolNode",
@@ -363,6 +425,7 @@ __all__ = [
     "SqliteBlockStore",
     "SqliteCheckpointStore",
     "SqliteClaimsLedger",
+    "SqliteHealthcareLedger",
     "SqliteSpendLedger",
     "TaskGoalCheck",
     "ToolInvocation",
@@ -378,17 +441,20 @@ __all__ = [
     "WireExecutionGate",
     "WireExecutor",
     "WireRequest",
+    "clinician_outcome_hash",
     "cloud_eligible",
     "cloud_problem",
     "describe_trial_limit",
     "export_dpo_jsonl",
     "manipulation_payload_problem",
+    "redact_safe_harbor_phi",
     "render_shadow_report",
+    "scan_safe_harbor_phi",
     "seed_accelerator_kit",
     "verify_journal",
 ]
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 
 def __getattr__(name: str) -> Any:
@@ -396,6 +462,8 @@ def __getattr__(name: str) -> Any:
         module = import_module(".core", __name__)
     elif name in _HARNESS_NAMES:
         module = import_module(".harness", __name__)
+    elif name in _HEALTHCARE_NAMES:
+        module = import_module(".healthcare", __name__)
     elif name in _PAIRS_NAMES:
         module = import_module(".pairs", __name__)
     elif name in _TEMPLATE_NAMES:

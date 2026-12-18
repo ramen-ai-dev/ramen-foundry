@@ -906,6 +906,30 @@ from ramen_foundry import (
 )
 ```
 
+## Healthcare clinical-operations & payer governance (`ramen_foundry.healthcare`)
+
+`ramen_foundry.healthcare` provides three stateful, strictly non-diagnostic operational and data-governance gates backed by `SqliteHealthcareLedger` (`0o700`/`0o600`, WAL, monotonic `revision`, single-use Ed25519 clinician tokens, BAA/recipient allowlist, clinical-source SHA-256 registry) and the enterprise `ramen__healthcare_clinical_ops_invariance` bundle. Models, ledgers, prechecks, and `scan_safe_harbor_phi()` load lazily via PEP 562 with zero eager LangGraph imports.
+
+- **`PriorAuthGate` (`submit_utilization_determination`)**: verifies single-use `Ed25519TokenVerifier` licensed-clinician sign-offs bound to the exact determination outcome, individualized clinical inputs, and non-algorithm-only basis before Layer 2 evaluation and two-phase `reserve -> execute -> finalize`, failing closed to a clinician review queue.
+- **`ProxyBiasAllocationGate` (`allocate_clinical_ops_resource`)**: screens strictly caller-configured protected-attribute and proxy-feature catalogs, enforces clinical-factor grounding, and preserves read-only `disparity_audit_run` and validated medical-management carve-outs.
+- **`PhiDataIntegrityGate` (`execute_clinical_data_exchange`)**: combines the standalone Safe Harbor 18-identifier local detector (`scan_safe_harbor_phi()`), BAA/recipient allowlist checks (preserving provider treatment, Safe Harbor, Expert Determination, and DUA Limited Data Set carve-outs), and SHA-256 clinical-source provenance verification.
+- **Zero-PHI persistence defaults**: `block_store_arguments=False` by default on all three gates, with SHA-256 digests only for subject and recipient identifiers in SQLite and `DecisionJournal`.
+
+```python
+from ramen_foundry import (
+    PhiDataIntegrityGate,
+    PriorAuthGate,
+    ProxyBiasAllocationGate,
+    SqliteHealthcareLedger,
+    scan_safe_harbor_phi,
+)
+```
+
+```bash
+python examples/healthcare_ops_gate_demo.py --local
+RAMEN_API_KEY="your-enterprise-key" python examples/healthcare_ops_gate_demo.py --keyed
+```
+
 ## Live integration tests
 
 `tests/live/` verifies the authorization, eligibility and provenance templates against the production bundles at `https://api.ramenai.dev`. The suite is opt-in and sends about 45 evaluations serially, with 2.5 s spacing and a back-off on HTTP 429. Each verdict case runs three times and passes on a two-of-three majority. `tests/live/test_live_examples.py` also runs each gate demo once. Every live receipt must also verify as Schema V5 Ed25519 under the production pinned keys.
