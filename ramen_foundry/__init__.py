@@ -123,6 +123,16 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         HttpOpenAiLlmAdapter,
         SqliteCheckpointStore,
     )
+    from .pairs import (
+        PairGateConfig,
+        PairManifest,
+        PairPipeline,
+        PairSeed,
+        TaskGoalCheck,
+        VerifiedPair,
+        export_dpo_jsonl,
+        seed_accelerator_kit,
+    )
     from .trial import TrialComplianceClient, describe_trial_limit
 
 _CORE_NAMES = frozenset(
@@ -201,6 +211,18 @@ _HARNESS_NAMES = frozenset(
         "FoundryMemoryPort",
         "HttpOpenAiLlmAdapter",
         "SqliteCheckpointStore",
+    )
+)
+_PAIRS_NAMES = frozenset(
+    (
+        "PairGateConfig",
+        "PairManifest",
+        "PairPipeline",
+        "PairSeed",
+        "TaskGoalCheck",
+        "VerifiedPair",
+        "export_dpo_jsonl",
+        "seed_accelerator_kit",
     )
 )
 _TRIAL_NAMES = frozenset(("TrialComplianceClient", "describe_trial_limit"))
@@ -307,6 +329,10 @@ __all__ = [
     "MemoryDecisionJournal",
     "NoticeRequest",
     "PROVENANCE_GATE_BUNDLE_ID",
+    "PairGateConfig",
+    "PairManifest",
+    "PairPipeline",
+    "PairSeed",
     "PaymentRecord",
     "PaymentRequest",
     "PaymentSigner",
@@ -338,6 +364,7 @@ __all__ = [
     "SqliteCheckpointStore",
     "SqliteClaimsLedger",
     "SqliteSpendLedger",
+    "TaskGoalCheck",
     "ToolInvocation",
     "TrialComplianceClient",
     "VaultDecision",
@@ -345,6 +372,7 @@ __all__ = [
     "VaultRequest",
     "VendorExposure",
     "VendorRecord",
+    "VerifiedPair",
     "VerifiedReceipt",
     "WireDecision",
     "WireExecutionGate",
@@ -353,8 +381,10 @@ __all__ = [
     "cloud_eligible",
     "cloud_problem",
     "describe_trial_limit",
+    "export_dpo_jsonl",
     "manipulation_payload_problem",
     "render_shadow_report",
+    "seed_accelerator_kit",
     "verify_journal",
 ]
 
@@ -366,6 +396,8 @@ def __getattr__(name: str) -> Any:
         module = import_module(".core", __name__)
     elif name in _HARNESS_NAMES:
         module = import_module(".harness", __name__)
+    elif name in _PAIRS_NAMES:
+        module = import_module(".pairs", __name__)
     elif name in _TEMPLATE_NAMES:
         module = import_module(".templates", __name__)
     elif name in _FINTECH_NAMES:

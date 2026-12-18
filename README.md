@@ -886,6 +886,26 @@ Run the offline demonstration without LangGraph or network access:
 python examples/brain_harness_demo.py --local
 ```
 
+## Mathematically gated pair pipeline (`ramen_foundry.pairs`)
+
+`ramen_foundry.pairs` drives `BrainHarness` and any caller-supplied `DomainModule` over seed tasks to produce cryptographically verified `(BLOCK -> ALLOW)` operational pairs (and `recoverable=False` refusal-only pairs) for accelerator kits and DPO training datasets, with zero LangGraph or pandas imports. Core symbols are lazily re-exported via PEP 562 (`PairPipeline`, `PairSeed`, `PairGateConfig`, `VerifiedPair`, `TaskGoalCheck`, `PairManifest`, `export_dpo_jsonl`, `seed_accelerator_kit`).
+
+- **Three fail-closed acceptance gates**:
+  1. **Uncached 3/3 contrast**: evaluates 3 `BLOCK` probes followed by 3 `ALLOW` probes using a symmetric outer `_eval_nonce` outside `arguments`, fails closed on `X-Ramen-Cache: HIT`, enforces equal `policy_ids` and monotonic timestamps (`allow_ts >= block_ts`), independently verifies production Schema V5 Ed25519 receipts, and strictly rejects `trial_` receipt IDs.
+  2. **Minimal contrastive delta**: deterministic RFC 6901 JSON Pointer leaf diff blocking `DEGENERATE_DELTA`, dropped required schema keys, unauthorized removals, and boilerplate expansion.
+  3. **Task preservation oracle (`TaskGoalCheck`)**: caller-supplied deterministic check rejecting lazy refusals on recoverable tasks.
+- **Diversity & dual sealed export**: combines `SqliteBlockStore` structural fingerprinting, an 8-word n-gram overlap guard, and a 3-shingle token-Jaccard ceiling; exports `0o600` DPO JSONL with a SHA-256 attested manifest (`export_dpo_jsonl`) and seeds `MemoryMeshApi` via `trap` → `fix` → opt-in `review_lesson(..., "approve")` (`seed_accelerator_kit`, defaulting to `approve=False`).
+
+```python
+from ramen_foundry import (
+    PairGateConfig,
+    PairPipeline,
+    PairSeed,
+    export_dpo_jsonl,
+    seed_accelerator_kit,
+)
+```
+
 ## Live integration tests
 
 `tests/live/` verifies the authorization, eligibility and provenance templates against the production bundles at `https://api.ramenai.dev`. The suite is opt-in and sends about 45 evaluations serially, with 2.5 s spacing and a back-off on HTTP 429. Each verdict case runs three times and passes on a two-of-three majority. `tests/live/test_live_examples.py` also runs each gate demo once. Every live receipt must also verify as Schema V5 Ed25519 under the production pinned keys.
