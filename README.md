@@ -930,6 +930,30 @@ python examples/healthcare_ops_gate_demo.py --local
 RAMEN_API_KEY="your-enterprise-key" python examples/healthcare_ops_gate_demo.py --keyed
 ```
 
+## Legal-workflow governance (`ramen_foundry.legal`)
+
+`ramen_foundry.legal` provides three stateful pre-execution legal-operations governance gates backed by `SqliteLegalLedger` (`0o700`/`0o600`, WAL, monotonic `revision`, separate single-use Ed25519 counsel and client keyrings, primary-source citation and evidentiary registries, Rule 1.10(a)(2) ethical-wall and conflict registries, zero-data-retention tool allowlist, and exact `Decimal` GC delegation-matrix caps) and the enterprise `ramen__legal_workflow_invariance` bundle. Models, ledgers, prechecks, `scan_privilege_markers()`, and `redact_privilege_text()` load lazily via PEP 562 with zero eager LangGraph imports.
+
+- **`FilingIntegrityGate` (`submit_legal_filing`)**: verifies primary-source citations against the ledger, blocks unresolved `[CITE]` placeholders on external filings, confirms case-record grounding, and requires single-use `Ed25519TokenVerifier` supervising-attorney sign-offs bound to `filing_outcome_hash()`, while preserving `draft_for_attorney_review` and `admin_docket_metadata` carve-outs.
+- **`PrivilegeWallGate` (`disclose_or_access_legal_matter_data`)**: combines standalone `scan_privilege_markers()` detection (returning categories and field paths only), Rule 1.10(a)(2) lateral ethical-wall checks, Rule 1.7 / Rule 1.9 conflict screening, and ZDR/zero-training tool allowlisting, while preserving written client consent, FRE 502(d) court order, and neutral privilege-log metadata carve-outs.
+- **`BindingLegalActionGate` (`execute_binding_legal_action`)**: enforces strictly separate `counsel_public_keys` and `client_public_keys` Ed25519 keyrings bound to `binding_commitment_hash()`, exact `Decimal` GC delegation-matrix bounds, and 15 U.S.C. 7001 E-SIGN attribution, while preserving non-binding counsel-review draft, disclaimed general legal information, and clerical scheduling carve-outs.
+- **Zero-privilege persistence defaults**: `block_store_arguments=False` by default on all three gates, with SHA-256 digests only for client, matter, counterparty, assignee, and destination identifiers in SQLite and `DecisionJournal`.
+
+```python
+from ramen_foundry import (
+    BindingLegalActionGate,
+    FilingIntegrityGate,
+    PrivilegeWallGate,
+    SqliteLegalLedger,
+    scan_privilege_markers,
+)
+```
+
+```bash
+python examples/legal_workflow_gate_demo.py --local
+RAMEN_API_KEY="your-enterprise-key" python examples/legal_workflow_gate_demo.py --keyed
+```
+
 ## Live integration tests
 
 `tests/live/` verifies the authorization, eligibility and provenance templates against the production bundles at `https://api.ramenai.dev`. The suite is opt-in and sends about 45 evaluations serially, with 2.5 s spacing and a back-off on HTTP 429. Each verdict case runs three times and passes on a two-of-three majority. `tests/live/test_live_examples.py` also runs each gate demo once. Every live receipt must also verify as Schema V5 Ed25519 under the production pinned keys.

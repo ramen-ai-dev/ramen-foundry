@@ -331,3 +331,15 @@ def test_the_healthcare_package_lists_every_lazy_name_and_keeps_demo_out_of_whee
         healthcare.DoesNotExist  # noqa: B018
     assert (ROOT / "examples" / "healthcare_ops_gate_demo.py").is_file()
     assert not list((ROOT / "ramen_foundry").rglob("healthcare_ops_gate_demo*"))
+
+
+def test_the_legal_package_lists_every_lazy_name_and_keeps_demo_out_of_wheel() -> None:
+    from ramen_foundry import legal
+
+    assert set(legal.__all__) <= set(dir(legal))
+    for name in legal.__all__:
+        assert getattr(legal, name) is not None, name
+    with pytest.raises(AttributeError, match="no attribute 'DoesNotExist'"):
+        legal.DoesNotExist  # noqa: B018
+    assert (ROOT / "examples" / "legal_workflow_gate_demo.py").is_file()
+    assert not list((ROOT / "ramen_foundry").rglob("legal_workflow_gate_demo*"))

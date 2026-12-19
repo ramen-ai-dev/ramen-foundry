@@ -930,7 +930,7 @@ assert seed_accelerator_kit is ramen_foundry.pairs.seed_accelerator_kit
 """
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, check=False)
     assert proc.returncode == 0, proc.stderr
-    assert ramen_foundry.__version__ == "0.6.0"
+    assert ramen_foundry.__version__ == "0.7.0"
     assert isinstance(_goal_preserves_item_and_amount, TaskGoalCheck)
 
 

@@ -145,6 +145,29 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         redact_safe_harbor_phi,
         scan_safe_harbor_phi,
     )
+    from .legal import (
+        BindingActionDecision,
+        BindingActionExecutor,
+        BindingActionRequest,
+        BindingLegalActionGate,
+        FilingDecision,
+        FilingIntegrityGate,
+        LEGAL_BUNDLE_ID,
+        LegalFilingExecutor,
+        LegalFilingRequest,
+        LegalLedger,
+        MatterDataExecutor,
+        MatterDataRequest,
+        PrivilegeDecision,
+        PrivilegeFinding,
+        PrivilegeScanResult,
+        PrivilegeWallGate,
+        SqliteLegalLedger,
+        binding_commitment_hash,
+        filing_outcome_hash,
+        redact_privilege_text,
+        scan_privilege_markers,
+    )
     from .pairs import (
         PairGateConfig,
         PairManifest,
@@ -259,6 +282,31 @@ _HEALTHCARE_NAMES = frozenset(
         "scan_safe_harbor_phi",
     )
 )
+_LEGAL_NAMES = frozenset(
+    (
+        "BindingActionDecision",
+        "BindingActionExecutor",
+        "BindingActionRequest",
+        "BindingLegalActionGate",
+        "FilingDecision",
+        "FilingIntegrityGate",
+        "LEGAL_BUNDLE_ID",
+        "LegalFilingExecutor",
+        "LegalFilingRequest",
+        "LegalLedger",
+        "MatterDataExecutor",
+        "MatterDataRequest",
+        "PrivilegeDecision",
+        "PrivilegeFinding",
+        "PrivilegeScanResult",
+        "PrivilegeWallGate",
+        "SqliteLegalLedger",
+        "binding_commitment_hash",
+        "filing_outcome_hash",
+        "redact_privilege_text",
+        "scan_privilege_markers",
+    )
+)
 _PAIRS_NAMES = frozenset(
     (
         "PairGateConfig",
@@ -331,6 +379,10 @@ __all__ = [
     "AuthorizationGateAgent",
     "BankingLedger",
     "BaseEpisodicMemoryStore",
+    "BindingActionDecision",
+    "BindingActionExecutor",
+    "BindingActionRequest",
+    "BindingLegalActionGate",
     "BlockObservation",
     "BlockRecorder",
     "BlockStore",
@@ -365,6 +417,8 @@ __all__ = [
     "ExclusionHit",
     "ExclusionRule",
     "ExclusionRuleSet",
+    "FilingDecision",
+    "FilingIntegrityGate",
     "FoundryMemoryPort",
     "GateDecision",
     "GovernedToolAgent",
@@ -376,10 +430,16 @@ __all__ = [
     "InspectionEvidence",
     "JSONFileMemoryStore",
     "JsonlDecisionJournal",
+    "LEGAL_BUNDLE_ID",
     "LedgerSpendGate",
+    "LegalFilingExecutor",
+    "LegalFilingRequest",
+    "LegalLedger",
     "LimitsRecord",
     "ManipulationActionType",
     "ManipulationDispatchPayload",
+    "MatterDataExecutor",
+    "MatterDataRequest",
     "MemoryDecisionJournal",
     "NoticeRequest",
     "PROVENANCE_GATE_BUNDLE_ID",
@@ -402,6 +462,10 @@ __all__ = [
     "PriorAuthExecutor",
     "PriorAuthGate",
     "PriorAuthRequest",
+    "PrivilegeDecision",
+    "PrivilegeFinding",
+    "PrivilegeScanResult",
+    "PrivilegeWallGate",
     "ProvenanceGateAgent",
     "ProxyBiasAllocationGate",
     "RamenGovernedNode",
@@ -426,6 +490,7 @@ __all__ = [
     "SqliteCheckpointStore",
     "SqliteClaimsLedger",
     "SqliteHealthcareLedger",
+    "SqliteLegalLedger",
     "SqliteSpendLedger",
     "TaskGoalCheck",
     "ToolInvocation",
@@ -441,20 +506,24 @@ __all__ = [
     "WireExecutionGate",
     "WireExecutor",
     "WireRequest",
+    "binding_commitment_hash",
     "clinician_outcome_hash",
     "cloud_eligible",
     "cloud_problem",
     "describe_trial_limit",
     "export_dpo_jsonl",
+    "filing_outcome_hash",
     "manipulation_payload_problem",
+    "redact_privilege_text",
     "redact_safe_harbor_phi",
     "render_shadow_report",
+    "scan_privilege_markers",
     "scan_safe_harbor_phi",
     "seed_accelerator_kit",
     "verify_journal",
 ]
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 
 def __getattr__(name: str) -> Any:
@@ -464,6 +533,8 @@ def __getattr__(name: str) -> Any:
         module = import_module(".harness", __name__)
     elif name in _HEALTHCARE_NAMES:
         module = import_module(".healthcare", __name__)
+    elif name in _LEGAL_NAMES:
+        module = import_module(".legal", __name__)
     elif name in _PAIRS_NAMES:
         module = import_module(".pairs", __name__)
     elif name in _TEMPLATE_NAMES:

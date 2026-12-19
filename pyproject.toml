@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ramen-foundry"
-version = "0.6.0"
-description = "LangGraph governance nodes, stateful FinTech & healthcare clinical-ops gates, pair pipeline, harness, and dataset filtration, powered by ramen-ai."
+version = "0.7.0"
+description = "LangGraph governance nodes, stateful FinTech, healthcare & legal-workflow gates, pair pipeline, harness, and dataset filtration, powered by ramen-ai."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
