@@ -29,7 +29,7 @@ from ..harness.contracts import (
     TurnContext,
     ValidationResult,
 )
-from ..harness.harness import BrainHarness
+from ..harness.harness import BrainHarness, _receipt_matches_action
 from .diversity import DiversityGuard
 from .gates import (
     check_gate1_uncached_contrast,
@@ -66,10 +66,15 @@ class _DryRunGateway:
         receipt: AuthorizationReceipt,
         expected_state_hash: str,
     ) -> ExecutionResult:
-        if not receipt.verified or receipt.state_hash != expected_state_hash:
+        # also refuse a receipt that approved a different action
+        if (
+            not receipt.verified
+            or receipt.state_hash != expected_state_hash
+            or not _receipt_matches_action(receipt, action)
+        ):
             return ExecutionResult(
                 executed=False,
-                output="BLOCKED: receipt verification or state-hash binding failed.",
+                output="BLOCKED: receipt verification, action binding, or state-hash binding failed.",
                 error="RECEIPT_OR_STATE_MISMATCH",
             )
         return ExecutionResult(
