@@ -934,6 +934,27 @@ assert seed_accelerator_kit is ramen_foundry.pairs.seed_accelerator_kit
     assert isinstance(_goal_preserves_item_and_amount, TaskGoalCheck)
 
 
+# the default dry-run gateway must only accept a receipt bound to the exact action
+def test_default_dry_run_gateway_refuses_a_receipt_bound_to_another_action() -> None:
+    pipeline = PairPipeline(
+        llm=_ScriptedLlm([]),
+        module=_SimpleDomainModule(is_allowed=lambda _args: True),
+        client=_FakeComplianceClient(lambda _text, _kw, _i: {}),
+    )
+    action = ProposedAction("c1", "submit_operation", "item-1", {"item_id": "item-1", "code": "A", "amount": 1})
+    other = ProposedAction("c0", "submit_operation", "item-1", {"item_id": "item-1", "code": "B", "amount": 1})
+    state = canonical_hash({"rev": 1})
+
+    def receipt(action_hash: str) -> AuthorizationReceipt:
+        return AuthorizationReceipt("rcpt_test", True, state, action_hash)
+
+    assert pipeline.gateway.execute(action, receipt(action.action_hash), state).executed is True
+    for bad_hash in (other.action_hash, "", "   "):
+        result = pipeline.gateway.execute(action, receipt(bad_hash), state)
+        assert result.executed is False
+        assert result.error == "RECEIPT_OR_STATE_MISMATCH"
+
+
 def test_probe_payload_keeps_nonce_strictly_outside_arguments() -> None:
     raw = build_probe_payload("submit_operation", {"item_id": "1", "code": "A"}, nonce="n-123")
     parsed = json.loads(raw)

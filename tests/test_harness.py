@@ -277,6 +277,51 @@ def test_harness_halts_on_state_drift() -> None:
     assert gateway.calls == []
 
 
+class _BlankHashAction(ProposedAction):
+    @property
+    def action_hash(self) -> str:
+        return "   "
+
+
+def _allow_with_receipt(action_hash: str) -> PolicyDecision:
+    receipt = AuthorizationReceipt("rcpt_other", True, canonical_hash({"version": 1}), action_hash)
+    return PolicyDecision(allowed=True, layer=2, code="ALLOW", receipt=receipt)
+
+
+# a verified receipt approving a different action must never release this one
+def test_harness_halts_when_the_receipt_is_bound_to_a_different_action() -> None:
+    approved = ProposedAction("c0", "write_item", "item-1", {"id": "item-1", "value": "small"})
+    action = ProposedAction("c1", "write_item", "item-1", {"id": "item-1", "value": "large"})
+    llm = _ScriptedLlm([LlmReply("", (action,)), LlmReply("Done.")])
+    gateway = _FakeGateway()
+    module = _FakeDomainModule(fail_l2_decisions=[_allow_with_receipt(approved.action_hash)])
+    harness = BrainHarness(llm=llm, module=module, gateway=gateway)
+    outcome = harness.run(TurnContext(run_id="run-swap", user_request="Write"))
+    assert outcome.status == "RECEIPT_MISMATCH"
+    assert gateway.calls == []
+    assert outcome.executed_actions == []
+    assert outcome.blocked_decisions == [] and outcome.repair_loops == 0  # a halt, not a retryable block
+    assert approved.action_hash not in outcome.final_message
+
+
+# a blank action hash on either side can never prove which action was approved
+@pytest.mark.parametrize(
+    ("action_cls", "receipt_hash"),
+    [(ProposedAction, ""), (ProposedAction, "   "), (_BlankHashAction, "   ")],
+)
+def test_harness_halts_when_the_receipt_or_action_hash_is_blank(
+    action_cls: type[ProposedAction], receipt_hash: str
+) -> None:
+    action = action_cls("c1", "write_item", "item-1", {"id": "item-1", "value": "ok"})
+    llm = _ScriptedLlm([LlmReply("", (action,)), LlmReply("Done.")])
+    gateway = _FakeGateway()
+    module = _FakeDomainModule(fail_l2_decisions=[_allow_with_receipt(receipt_hash)])
+    harness = BrainHarness(llm=llm, module=module, gateway=gateway)
+    outcome = harness.run(TurnContext(run_id="run-blank", user_request="Write"))
+    assert outcome.status == "RECEIPT_MISMATCH"
+    assert gateway.calls == []
+
+
 # -- 2. SqliteCheckpointStore permissions & WAL ---------------------------------------------------
 
 

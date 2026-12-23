@@ -161,7 +161,7 @@ class HarnessOutcome:
     """Final structured outcome of a BrainHarness run."""
 
     run_id: str
-    status: str  # COMPLETED | ESCALATED_OSCILLATION | MAX_TURNS | STATE_DRIFT
+    status: str  # COMPLETED | ESCALATED_OSCILLATION | MAX_TURNS | STATE_DRIFT | RECEIPT_MISMATCH
     final_message: str
     executed_actions: list[ExecutionResult] = field(default_factory=list)
     blocked_decisions: list[PolicyDecision] = field(default_factory=list)

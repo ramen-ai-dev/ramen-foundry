@@ -13,6 +13,7 @@ from typing import Any
 from ..core.scrub import REDACTED, scrub
 from .checkpoint import SqliteCheckpointStore
 from .contracts import (
+    AuthorizationReceipt,
     DomainModule,
     ExecutionGateway,
     ExecutionResult,
@@ -44,6 +45,17 @@ def _validate_schema(action: ProposedAction, spec: ToolSpec | None) -> str | Non
     if missing:
         return f"Missing required parameter(s) for '{action.action_type}': {', '.join(missing)}."
     return None
+
+
+def _receipt_matches_action(receipt: AuthorizationReceipt, action: ProposedAction) -> bool:
+    expected = action.action_hash
+    # a blank digest proves nothing, so only an exact non-blank match binds the receipt
+    return (
+        isinstance(expected, str)
+        and expected.strip() != ""
+        and isinstance(receipt.action_hash, str)
+        and receipt.action_hash == expected
+    )
 
 
 class BrainHarness:
@@ -256,6 +268,14 @@ class BrainHarness:
                             }
                         )
                         continue
+
+                    # refuse a receipt that approved some other action than the one about to run
+                    if not _receipt_matches_action(decision.receipt, action):
+                        outcome.status = "RECEIPT_MISMATCH"
+                        outcome.final_message = (
+                            "Halted before side effect: verified receipt is not bound to the proposed action."
+                        )
+                        return outcome
 
                     fresh = self.module.hydrate(ctx)
                     if fresh.state_hash != hydrated.state_hash or fresh.state_hash != decision.receipt.state_hash:
