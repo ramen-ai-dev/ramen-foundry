@@ -343,3 +343,15 @@ def test_the_legal_package_lists_every_lazy_name_and_keeps_demo_out_of_wheel() -
         legal.DoesNotExist  # noqa: B018
     assert (ROOT / "examples" / "legal_workflow_gate_demo.py").is_file()
     assert not list((ROOT / "ramen_foundry").rglob("legal_workflow_gate_demo*"))
+
+
+def test_the_security_package_lists_every_lazy_name_and_keeps_demo_out_of_wheel() -> None:
+    from ramen_foundry import security
+
+    assert set(security.__all__) <= set(dir(security))
+    for name in security.__all__:
+        assert getattr(security, name) is not None, name
+    with pytest.raises(AttributeError, match="no attribute 'DoesNotExist'"):
+        security.DoesNotExist  # noqa: B018
+    assert (ROOT / "examples" / "session_security_gate_demo.py").is_file()
+    assert not list((ROOT / "ramen_foundry").rglob("session_security_gate_demo*"))

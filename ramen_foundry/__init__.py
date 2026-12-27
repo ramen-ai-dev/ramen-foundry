@@ -178,6 +178,34 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         export_dpo_jsonl,
         seed_accelerator_kit,
     )
+    from .security import (
+        EGRESS_HOST_UNTRUSTED,
+        SECRET_CATEGORIES,
+        SECRET_EXFILTRATION_DETECTED,
+        SECURITY_BUNDLE_ID,
+        SECURITY_TOOLS,
+        UNTRUSTED_TAINT_BLOCKED,
+        EgressAllowlistRecord,
+        EgressFinding,
+        SecretEgressScanResult,
+        SecretFinding,
+        SessionActionExecutor,
+        SessionActionIndeterminate,
+        SessionActionInstruction,
+        SessionActionRecord,
+        SessionActionRequest,
+        SessionActionResult,
+        SessionDecision,
+        SessionPolicy,
+        SessionSecurityGate,
+        SessionSnapshot,
+        SessionTaintLedger,
+        SqliteSessionTaintLedger,
+        TaintRecord,
+        UserIntentRecord,
+        redact_secrets,
+        scan_secrets_and_egress,
+    )
     from .trial import TrialComplianceClient, describe_trial_limit
 
 _CORE_NAMES = frozenset(
@@ -319,6 +347,36 @@ _PAIRS_NAMES = frozenset(
         "seed_accelerator_kit",
     )
 )
+_SECURITY_NAMES = frozenset(
+    (
+        "EGRESS_HOST_UNTRUSTED",
+        "EgressAllowlistRecord",
+        "EgressFinding",
+        "SECRET_CATEGORIES",
+        "SECRET_EXFILTRATION_DETECTED",
+        "SECURITY_BUNDLE_ID",
+        "SECURITY_TOOLS",
+        "SecretEgressScanResult",
+        "SecretFinding",
+        "SessionActionExecutor",
+        "SessionActionIndeterminate",
+        "SessionActionInstruction",
+        "SessionActionRecord",
+        "SessionActionRequest",
+        "SessionActionResult",
+        "SessionDecision",
+        "SessionPolicy",
+        "SessionSecurityGate",
+        "SessionSnapshot",
+        "SessionTaintLedger",
+        "SqliteSessionTaintLedger",
+        "TaintRecord",
+        "UNTRUSTED_TAINT_BLOCKED",
+        "UserIntentRecord",
+        "redact_secrets",
+        "scan_secrets_and_egress",
+    )
+)
 _TRIAL_NAMES = frozenset(("TrialComplianceClient", "describe_trial_limit"))
 _TEMPLATE_NAMES = frozenset(
     (
@@ -405,9 +463,12 @@ __all__ = [
     "DbShieldAgent",
     "DecisionJournal",
     "DevboxShieldAgent",
+    "EGRESS_HOST_UNTRUSTED",
     "ELIGIBILITY_GATE_BUNDLE_ID",
     "EU_AI_ACT_PROXY_BIAS_POLICY_ID",
     "Ed25519TokenVerifier",
+    "EgressAllowlistRecord",
+    "EgressFinding",
     "EligibilityCondition",
     "EligibilityDecision",
     "EligibilityGateAgent",
@@ -477,10 +538,27 @@ __all__ = [
     "ResumeScreeningAgent",
     "ResumeScreeningRequest",
     "ResumeScreeningResult",
+    "SECRET_CATEGORIES",
+    "SECRET_EXFILTRATION_DETECTED",
+    "SECURITY_BUNDLE_ID",
+    "SECURITY_TOOLS",
     "SHIELD_CORE_IT_BUNDLE_ID",
     "SQLiteMemoryStore",
     "ScoutShieldAgent",
     "ScrubbingFilter",
+    "SecretEgressScanResult",
+    "SecretFinding",
+    "SessionActionExecutor",
+    "SessionActionIndeterminate",
+    "SessionActionInstruction",
+    "SessionActionRecord",
+    "SessionActionRequest",
+    "SessionActionResult",
+    "SessionDecision",
+    "SessionPolicy",
+    "SessionSecurityGate",
+    "SessionSnapshot",
+    "SessionTaintLedger",
     "ShadowReport",
     "SignRequest",
     "SignerResult",
@@ -491,10 +569,14 @@ __all__ = [
     "SqliteClaimsLedger",
     "SqliteHealthcareLedger",
     "SqliteLegalLedger",
+    "SqliteSessionTaintLedger",
     "SqliteSpendLedger",
+    "TaintRecord",
     "TaskGoalCheck",
     "ToolInvocation",
     "TrialComplianceClient",
+    "UNTRUSTED_TAINT_BLOCKED",
+    "UserIntentRecord",
     "VaultDecision",
     "VaultExecutor",
     "VaultRequest",
@@ -516,14 +598,16 @@ __all__ = [
     "manipulation_payload_problem",
     "redact_privilege_text",
     "redact_safe_harbor_phi",
+    "redact_secrets",
     "render_shadow_report",
     "scan_privilege_markers",
     "scan_safe_harbor_phi",
+    "scan_secrets_and_egress",
     "seed_accelerator_kit",
     "verify_journal",
 ]
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 
 def __getattr__(name: str) -> Any:
@@ -537,6 +621,8 @@ def __getattr__(name: str) -> Any:
         module = import_module(".legal", __name__)
     elif name in _PAIRS_NAMES:
         module = import_module(".pairs", __name__)
+    elif name in _SECURITY_NAMES:
+        module = import_module(".security", __name__)
     elif name in _TEMPLATE_NAMES:
         module = import_module(".templates", __name__)
     elif name in _FINTECH_NAMES:

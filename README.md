@@ -1,6 +1,6 @@
 # ramen foundry
 
-[![PyPI 0.7.0](https://img.shields.io/badge/PyPI-0.7.0-blue.svg)](https://pypi.org/project/ramen-foundry/)
+[![PyPI 0.8.0](https://img.shields.io/badge/PyPI-0.8.0-blue.svg)](https://pypi.org/project/ramen-foundry/)
 [![Python 3.10-3.13](https://img.shields.io/badge/Python-3.10--3.13-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -63,6 +63,7 @@ flowchart LR
 | FinTech, Banking & Claims | `LedgerSpendGate`, `PreSignVaultGuard`, `ClaimsAdjudicationGate`, `WireExecutionGate`, `CreditAdverseActionGate` | [docs/fintech.md](docs/fintech.md) |
 | Healthcare Clinical Ops | `PriorAuthGate`, `ProxyBiasAllocationGate`, `PhiDataIntegrityGate`, `scan_safe_harbor_phi()` | [docs/healthcare.md](docs/healthcare.md) |
 | Legal Workflow | `FilingIntegrityGate`, `PrivilegeWallGate`, `BindingLegalActionGate`, `scan_privilege_markers()` | [docs/legal.md](docs/legal.md) |
+| Session Security & Taint | `SessionSecurityGate`, `SqliteSessionTaintLedger`, `scan_secrets_and_egress()`, `redact_secrets()` | [docs/security.md](docs/security.md) |
 | Agent Harness | `BrainHarness`, `SqliteCheckpointStore`, `HttpOpenAiLlmAdapter`, `FoundryMemoryPort` | [docs/harness.md](docs/harness.md) |
 | Pairs, Block Store & Memory | `PairPipeline`, `export_dpo_jsonl`, `seed_accelerator_kit`, `SqliteBlockStore`, `render_shadow_report()` | [docs/pairs-and-memory.md](docs/pairs-and-memory.md) |
 | Templates, Nodes & Receipts | `AuthorizationGateAgent`, `EligibilityGateAgent`, `ProvenanceGateAgent`, `RamenToolNode`, `RamenSteerNode`, robotics | [docs/templates-and-receipts.md](docs/templates-and-receipts.md) |
