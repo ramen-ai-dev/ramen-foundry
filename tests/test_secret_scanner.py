@@ -196,11 +196,74 @@ def test_hardened_scanner_detects_tokens_prose_luhn_and_cookies_with_zero_echo()
         assert raw_secret not in repr(res)
         assert raw_secret not in redact_secrets(text)
 
-    # Struct / function constructors after unquoted key= must NOT false-positive.
+    # Struct / function constructors and code subscripts after unquoted key= must NOT false-positive.
     benign_code = (
         "password = SecretConfig{min_len: 12}\n"
         "api_key = load_credential(env_name)\n"
+        "password = config_map[0]\n"
+        "token = headers['x-request-id']\n"
         "order number 4532015112830366\n"
     )
     clean_res = scan_secrets_and_egress(benign_code)
     assert clean_res.has_secrets is False, clean_res.secret_categories
+
+
+def test_expanded_secret_and_pii_patterns_with_zero_raw_echo() -> None:
+    import base64
+
+    b64_auth = base64.b64encode(b"svc_admin:Tr0ub4dor!9xQ").decode("ascii")
+    glc = "glc_eyJ" + "pIjoiOTg3NjU0MzIxMCIsIm4iOiJwcm9kIn0="
+    key32 = "key-" + "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+    api_live = "api_live_" + "9x8y7z6w5v4u3t2s1r0q"
+    low_ent = "xkqzmwplnvrtbhjgfcdsy"
+    totp = "JBSWY3DPEHPK3PXP"
+    bare_card = "4532" + "0151" + "1283" + "0366"
+    iban_val = "DE89 3704 0044 0532 0130 00"
+
+    cases = (
+        ("secret_assignment", "'password' => 'Tr0ub4dor!9x'", "Tr0ub4dor!9x"),
+        ("secret_assignment", r'{\"api_key\": \"K9x2mP7qL4v8W3z5\"}', "K9x2mP7qL4v8W3z5"),
+        ("secret_assignment", "mysql --db-password=S3cret!99x --host=prod", "S3cret!99x"),
+        ("secret_assignment", "Mein Passwort ist Tr0ub4dor!9x", "Tr0ub4dor!9x"),
+        ("secret_assignment", "Mon mot de passe est Tr0ub4dor!9x", "Tr0ub4dor!9x"),
+        ("secret_assignment", "Mitt lösenord är Tr0ub4dor!9x", "Tr0ub4dor!9x"),
+        ("secret_assignment", f"secret = {low_ent}", low_ent),
+        ("http_basic_auth", f"Authorization: Basic {b64_auth}", b64_auth),
+        ("credential_uri", "nats://svc_prod:Tr0ub4dor!99@nats.prod.internal:4222", "Tr0ub4dor!99"),
+        ("credential_uri", "amqp://worker:K9x2mP7qL4@mq.prod.internal:5672/", "K9x2mP7qL4"),
+        ("credential_uri", "ftp://deploy:S3cur3Ftp!88@files.prod.internal/pub", "S3cur3Ftp!88"),
+        ("query_or_totp_secret", "https://api.internal.example/v1?api_key=K9x2mP7qL4v8W3z5", "K9x2mP7qL4v8W3z5"),
+        ("query_or_totp_secret", f"otpauth://totp/Ops:alice?secret={totp}&issuer=Ops", totp),
+        ("query_or_totp_secret", f"totp_secret: {totp}", totp),
+        ("service_account_token", f"hdr={glc}", glc),
+        ("mail_api_key", f"mail={key32}", key32),
+        ("api_key", f"k={api_live}", api_live),
+        ("bank_routing_number", "ABA routing number: 021000021", "021000021"),
+        ("iban_account", f"wire IBAN: {iban_val}", iban_val),
+        ("payment_card_luhn", f"charge {bare_card} now", bare_card),
+        ("payment_card_luhn", f"kortnummer: {bare_card}", bare_card),
+        ("government_id", "personnummer: 19850714-9281", "19850714-9281"),
+        ("government_id", "Steuer-ID: 86095742719", "86095742719"),
+    )
+    for expected_cat, text, raw_val in cases:
+        res = scan_secrets_and_egress(text, allowed_hosts=("api.internal.example",))
+        assert res.has_secrets is True, (expected_cat, text)
+        assert expected_cat in res.secret_categories, (expected_cat, res.secret_categories, text)
+        assert raw_val not in repr(res)
+
+
+def test_placeholder_db_uris_example_aws_key_and_normal_identifiers_do_not_false_positive() -> None:
+    aws_doc_example = "AK" + "IA" + "IOSFODNN7EXAMPLE"
+    benign_samples = (
+        "postgresql://user:password@localhost:5432/mydb",
+        "postgres://postgres:postgres@127.0.0.1:5432/test",
+        "redis://:changeme@example.com:6379/0",
+        f"export AWS_ACCESS_KEY_ID={aws_doc_example}",
+        "secret = authentication",
+        "api_key = default_config_value",
+        "password = lookup_table[idx]",
+        "routing number: 123456789",
+    )
+    for sample in benign_samples:
+        res = scan_secrets_and_egress(sample)
+        assert res.has_secrets is False, (sample, res.secret_categories)

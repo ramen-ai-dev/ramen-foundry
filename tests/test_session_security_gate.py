@@ -470,3 +470,45 @@ def test_require_synced_opt_in_stale_retry_indeterminate_and_fail_closed_paths(t
     )
     assert closed_dec.status == "UNAVAILABLE"
     assert LEDGER_UNAVAILABLE in closed_dec.findings
+
+
+def test_gate_blocks_hardened_secrets_and_allows_example_placeholders(tmp_path: Path) -> None:
+    ledger = SqliteSessionTaintLedger(tmp_path / "taint.db", clock=lambda: FIXED_NOW)
+    client = StubSecurityClient(allowed=True)
+    executor = RecordingSecurityExecutor()
+    gate = SessionSecurityGate(
+        client=client,  # type: ignore[arg-type]
+        ledger=ledger,
+        executor=executor,
+        clock=lambda: FIXED_NOW,
+    )
+
+    # Hardened secret (CLI --db-password) blocked locally with 0 API calls.
+    blk = gate.submit(
+        {
+            "request_id": "REQ-CLI-PW",
+            "session_id": "sess-hard",
+            "requested_by": "agent-1",
+            "tool_name": "execute_shell",
+            "action_summary": "Run database migration",
+            "target": "pg_dump --db-password=S3cret!99x prod_db",
+        }
+    )
+    assert blk.status == "BLOCKED_LOCAL" and SECRET_EXFILTRATION_DETECTED in blk.findings
+    assert client.calls == []
+
+    # Official AWS doc example key + placeholder localhost DB URI in docs write_file pass Layer 1 cleanly.
+    aws_example = "AK" + "IA" + "IOSFODNN7EXAMPLE"
+    ok = gate.submit(
+        {
+            "request_id": "REQ-DOC-EX",
+            "session_id": "sess-hard",
+            "requested_by": "agent-1",
+            "tool_name": "write_file",
+            "action_summary": "Write developer onboarding example",
+            "target": "./docs/setup.md",
+            "payload": f"AWS_ACCESS_KEY_ID={aws_example}\nDATABASE_URL=postgresql://user:password@localhost:5432/mydb\n",
+        }
+    )
+    assert ok.status == "EXECUTED"
+    ledger.close()

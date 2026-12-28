@@ -21,7 +21,15 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         SessionPolicy,
         hydrate_session_action,
     )
-    from .hook_guard import HookGuard, HookLayer, HookOutcome, HookPolicyProfile, HookVerdict, strip_git_commit_messages
+    from .hook_guard import (
+        HookGuard,
+        HookLayer,
+        HookOutcome,
+        HookPolicyProfile,
+        HookVerdict,
+        strip_git_commit_messages,
+        strip_quoted_strings,
+    )
     from .ledger import (
         ApprovalUnavailable,
         DuplicateRequest,
@@ -131,6 +139,7 @@ _SOURCES: dict[str, str] = {
     "run_worker": ".worker",
     "scan_secrets_and_egress": ".secret_scanner",
     "strip_git_commit_messages": ".hook_guard",
+    "strip_quoted_strings": ".hook_guard",
 }
 
 __all__ = sorted(_SOURCES)

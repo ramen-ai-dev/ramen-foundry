@@ -1,15 +1,19 @@
-"""Deterministic sub-millisecond secret and outbound-egress scanner (standard library only).
+"""Deterministic sub-millisecond secret, sensitive-PII, and outbound-egress scanner (stdlib only).
 
-Detects raw API keys (``sk-``, ``AKIA``, ``ghp_``, ``ramen_ak_``), service-account and short-lived
-OAuth tokens (``glsa_``, ``sl.``), VCS/chat/registry/payment/mail tokens, PEM private keys, bearer
-and JWT secrets, database connection strings, quoted/unquoted/prose credential assignments,
-card-grouped Luhn payment numbers, HTTP/session cookies, obfuscated cloud-metadata SSRF hosts/IPs,
-and unallowlisted outbound hosts or IP addresses. Findings return only category codes, structural
-field paths, and SHA-256 host digests, never raw secret values or raw hostnames. Importing this
-module never loads LangGraph or langchain-core.
+Detects raw API keys (``sk-``, ``AKIA``, ``ghp_``, ``ramen_ak_``, ``api_live_``), service-account
+and short-lived OAuth tokens (``glsa_``, ``glc_eyJ``, ``sl.``), VCS/chat/registry/payment/mail
+tokens, PEM private keys, bearer, HTTP Basic, and JWT secrets, credential URIs (DB, ``nats://``,
+``amqp://``, ``ftp://``), query/TOTP secrets, quoted/escaped-quote/hash-arrow/unquoted/CLI/prose
+credential assignments (multilingual), card-grouped and bare IIN+Luhn payment numbers, labelled
+bank routing numbers, IBAN shapes, multilingual government IDs, HTTP/session cookies, obfuscated
+cloud-metadata SSRF hosts/IPs, and unallowlisted outbound hosts or IP addresses. Findings return
+only category codes, structural field paths, and SHA-256 host digests, never raw secret or PII
+values. Importing this module never loads LangGraph or langchain-core.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import ipaddress
 import math
 import re
@@ -28,8 +32,10 @@ SECRET_CATEGORIES: tuple[str, ...] = (
     "ramen_api_key",
     "pem_private_key",
     "bearer_token",
+    "http_basic_auth",
     "jwt_token",
     "db_connection_string",
+    "credential_uri",
     "credential_field",
     "service_account_token",
     "short_lived_oauth_token",
@@ -41,8 +47,12 @@ SECRET_CATEGORIES: tuple[str, ...] = (
     "registry_token",
     "commerce_token",
     "url_basic_auth",
+    "query_or_totp_secret",
     "secret_assignment",
     "payment_card_luhn",
+    "bank_routing_number",
+    "iban_account",
+    "government_id",
     "http_cookie",
 )
 
@@ -69,6 +79,9 @@ CLOUD_METADATA_HOSTS: frozenset[str] = frozenset(
     }
 )
 
+# Official cloud documentation example access keys ignored to avoid doc false positives.
+_EXAMPLE_AWS_KEYS: frozenset[str] = frozenset({"AK" + "IA" + "IOSFODNN7EXAMPLE"})
+
 _PEM_HEADER_RE = re.compile(
     "-----" + "BEGIN" + r"\s+(?:[A-Z0-9]+\s+)*" + "PRIVATE" + r"\s+" + "KEY" + r"(?:\s+BLOCK)?-----"
 )
@@ -90,11 +103,17 @@ _PEM_BLOCK_RE = re.compile(
 _RAMEN_KEY_RE = re.compile(r"\bramen_ak" + r"_[A-Za-z0-9_-]{8,}\b")
 _AWS_KEY_RE = re.compile(r"\b(?:AK" + r"IA|AS" + r"IA)[0-9A-Z]{16}\b")
 _SK_KEY_RE = re.compile(r"\bsk" + r"-(?:proj-|live-|test-|ant-)?[A-Za-z0-9_-]{16,}\b")
+_API_LIVE_KEY_RE = re.compile(r"\bapi_live_[A-Za-z0-9_-]{16,}\b")
 _GH_KEY_RE = re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{16,}\b")
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
 _BEARER_RE = re.compile(r"(?i)\b(?:authorization\s*[:=]\s*)?bearer\s+[A-Za-z0-9._~+/=-]{12,}")
+_BASIC_AUTH_RE = re.compile(r"(?i)\b(authorization\s*[:=]\s*)?basic\s+([A-Za-z0-9+/]{8,}={0,2})\b")
+
 _DB_URI_RE = re.compile(
-    r"(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|mssql|sqlserver|amqp|amqps)://[^\s'\"<>]+"
+    r"(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|mssql|sqlserver)://[^\s'\"<>]+"
+)
+_NON_HTTP_CRED_URI_RE = re.compile(
+    r"(?i)\b(?:nats|amqps?|s?ftp|ldaps?|smtps?)://[^\s/@'\"<>]*:([^\s/@'\"<>]{4,})@([^\s/'\"<>]+)"
 )
 _DB_KV_DSN_RE = re.compile(
     r"(?i)\b(?:server|host)\s*=[^;\s]+;[^;\n]{0,200}(?:pwd|password)\s*=[^;\s]+"
@@ -102,19 +121,33 @@ _DB_KV_DSN_RE = re.compile(
 
 # Supplemental general structured token patterns (split prefix literals to keep artifact scans clean).
 _SA_GLSA_RE = re.compile(r"\bglsa_[A-Za-z0-9]{16,}_[0-9a-fA-F]{6,}\b")
+_SA_GLC_RE = re.compile(r"\bglc_eyJ[A-Za-z0-9+/=_-]{16,}\b")
 _SA_B64_KEY_RE = re.compile(r"\beyJrIjoi[A-Za-z0-9+/=_-]{20,}\b")
 _SHORT_OAUTH_RE = re.compile(r"\bsl\.(?:[A-Za-z0-9]\.)?[A-Za-z0-9._-]{24,}\b")
 _VCS_PAT_RE = re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}\b")
 _CHAT_TOKEN_RE = re.compile(r"\bxox[baprs]-[0-9]{8,}-[0-9A-Za-z-]{10,}\b")
 _CLOUD_API_KEY_RE = re.compile(r"\b(?:AIza[0-9A-Za-z_-]{35}|dop_v1_[0-9a-f]{64})\b")
 _PAYMENT_LIVE_RE = re.compile(r"\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b")
-_MAIL_API_KEY_RE = re.compile(r"\b(?:SG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{30,}|key-[0-9a-f]{32})\b")
+_MAIL_API_KEY_RE = re.compile(r"\b(?:SG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{30,}|key-[0-9a-fA-F]{32})\b")
 _REGISTRY_TOKEN_RE = re.compile(
     r"\b(?:" + "npm" + r"_[A-Za-z0-9]{30,}|" + "pypi" + r"-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{25,}|hf_[A-Za-z0-9]{28,})\b"
 )
 _COMMERCE_TOKEN_RE = re.compile(r"\bshpat_[0-9a-fA-F]{32}\b")
 _URL_BASIC_AUTH_RE = re.compile(
     r"\bhttps?://[A-Za-z0-9._-]{2,}:(?![\s$@])([^\s/@'\"<>]{8,})@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
+)
+
+# Query-string and TOTP / OTPAuth secrets.
+_QUERY_SECRET_RE = re.compile(
+    r"(?i)[?&](api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|"
+    r"secret|token|password|passwd|pwd|private[_-]?key)=([^\s&'\"<>#]{8,128})"
+)
+_OTPAUTH_SECRET_RE = re.compile(
+    r"(?i)\botpauth://(?:totp|hotp)/[^\s'\"<>]*[?&]secret=([A-Z2-7]{16,64})\b"
+)
+_TOTP_LABELLED_RE = re.compile(
+    r"(?i)\b(?:totp|otp|2fa|mfa|authenticator)[ _-]?(?:secret|seed|key)\b"
+    r"(?:\s*(?:=>|[:=]|\bis\b|\bof\b))\s*['\"`]?([A-Z2-7]{16,64})['\"`]?"
 )
 
 _COOKIE_HEADER_RE = re.compile(
@@ -130,65 +163,152 @@ _CURL_COOKIE_FLAG_RE = re.compile(
 )
 
 _CRED_KEY_WORDS = (
-    r"(?:password|passwd|pwd|passphrase|secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|"
+    r"(?:password|passwd|pwd|passphrase|passcode|secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|"
     r"private[_-]?key|client[_-]?secret|app[_-]?secret|signing[_-]?secret|webhook[_-]?secret|"
-    r"aws[_-]?secret[_-]?access[_-]?key|refresh[_-]?token|service[_-]?token|token|credential)"
+    r"aws[_-]?secret[_-]?access[_-]?key|refresh[_-]?token|service[_-]?token|token|credential|"
+    r"passwort|kennwort|geheimnis|contrase[nñ]a|clave|senha|segredo|wachtwoord|l[oöø]senord|passord|"
+    r"adgangskode|has[lł]o|heslo|jeton)"
 )
 _SECRET_ASSIGN_QUOTED_RE = re.compile(
     rf"""(?ix)
     (?:^|[\s,;({{\[])
     ["']?([A-Za-z0-9_.-]*{_CRED_KEY_WORDS}[A-Za-z0-9_.-]*)["']?
-    \s*[:=]\s*
+    \s*(?:=>|[:=])\s*
     (["'])([^"'\r\n]{{6,160}})\2
     """
 )
+_SECRET_ASSIGN_ESCAPED_RE = re.compile(
+    rf"""(?ix)
+    (?:^|[\s,;({{\[])
+    \\?["']([A-Za-z0-9_.-]*{_CRED_KEY_WORDS}[A-Za-z0-9_.-]*)\\?["']
+    \s*(?:=>|[:=])\s*
+    \\(["'])([^"'\r\n\\]{{6,160}})\\\2
+    """
+)
+# Exclude '[' from value characters so code subscripts like password = cfg[0] stop before '[' and skip.
 _SECRET_ASSIGN_UNQUOTED_RE = re.compile(
     rf"""(?ix)
     (?:^|[\s,;({{\[*#\-])
     ([A-Za-z0-9_.-]*{_CRED_KEY_WORDS}[A-Za-z0-9_.-]*)
-    \s*[:=]\s*
-    ([^\s'"`,;)}}\]{{(<>\\]{{6,128}})
+    \s*(?:=>|[:=])\s*
+    ([^\s'"`,;)}}\]{{(\[<>\\]{{6,128}})
     """
 )
+_CLI_CRED_FLAG_RE = re.compile(
+    r"(?i)(?:^|\s)(--[a-z0-9_-]*(?:password|passwd|passphrase|secret|api[-_]?key|access[-_]?token|auth[-_]?token|token))"
+    r"(?:=|\s+)(['\"]?)([^\s'\"`,;)}\]{(\[<>\\]{7,128})\2"
+)
 _PROSE_SECRET_IS_RE = re.compile(
-    r"(?i)\b(?:password|passwd|passphrase|passcode|api[ _-]?key|secret[ _-]?key|access[ _-]?token|app[ _-]?secret)\b"
-    r"(?:[^.\r\n]{0,36}?(?:\bis\b|\bof\b|\bwas\b|\bto\b|[:=])|\s+(?:of|is|:|=)?)\s*"
-    r"[`'\"(]?([^\s'\"`,;)}\]{(<>\\]{7,96})[`'\")]?"
+    r"(?i)(?<![:/?&=])\b(?:password|passwd|passphrase|passcode|api[ _-]?key|secret[ _-]?key|access[ _-]?token|app[ _-]?secret|"
+    r"mot\s+de\s+passe|cl[eé]\s+api|passwort|kennwort|geheimnis|contrase[nñ]a|clave\s+secreta|senha|"
+    r"parola\s+d'?ordine|chiave\s+api|wachtwoord|l[oöø]senord|passord|adgangskode|has[lł]o|heslo)\b(?![@/?&])"
+    r"(?:[^.\r\n@?&=/]{0,36}?(?:\bis\b|\bof\b|\bwas\b|\bto\b|\best\b|\bes\b|\bist\b|\ber\b|\b[eé]\b|\bär\b|=>|[:=])|\s+(?:of|is|est|es|ist|er|[:=]|=>)?)\s*"
+    r"[`'\"(]?([^\s'\"`,;)}\]{(\[<>\\]{7,96})[`'\")]?"
 )
 _PLACEHOLDER_VAL_RE = re.compile(
     r"(?i)(?:example|changeme|replace[_-]?me|your[_-]|dummy|fake|sample|placeholder|test[_-]?key|"
     r"my[_-]?secret|insert[_-]|todo|redacted|localhost|127\.0\.0\.1|xxxx|00000000|12345678|abcdef01|"
     r"^\*+$|^\.+$|^<[^>]+>$|\$\{|\$[A-Z_]|os\.environ|process\.[e]nv|getenv|vault:|secret_ref|"
-    r"^(?:true|false|null|none|undefined|required|optional|string|str|int|integer|bool|boolean|default|empty|secret|password|token|key)$)"
+    r"^(?:true|false|null|none|undefined|required|optional|string|str|int|integer|bool|boolean|default|empty|secret|password|passwd|pass|token|key|root|admin|postgres|user)$)"
+)
+_PLACEHOLDER_URI_HOSTS: frozenset[str] = frozenset(
+    {
+        "localhost",
+        "127.0.0.1",
+        "::1",
+        "0.0.0.0",
+        "example.com",
+        "example.org",
+        "example.net",
+        "db.example.com",
+        "host",
+        "hostname",
+        "your-host",
+        "your-db-host",
+        "dbhost",
+        "postgres",
+        "mysql",
+        "redis",
+        "mongo",
+        "mongodb",
+        "rabbitmq",
+        "nats",
+    }
 )
 _IDENTIFIER_OR_PATH_RE = re.compile(
-    r"^(?:[a-z]+(?:[_-][a-z]+)*|[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_.]*|~?/[\w./-]+|\./[\w./-]+|https?://.*)$"
+    r"^(?:[a-z]+(?:[_-][a-z]+)+|[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_.]*|~?/[\w./-]+|\./[\w./-]+|https?://.*)$"
 )
 _STRONG_CRED_KEY_RE = re.compile(
-    r"(?i)(?:password|passwd|pwd|passphrase|secret|api[_-]?key|apikey|private[_-]?key|access[_-]?token|app[_-]?secret)"
+    r"(?i)(?:password|passwd|pwd|passphrase|passcode|secret|api[_-]?key|apikey|private[_-]?key|access[_-]?token|"
+    r"app[_-]?secret|passwort|kennwort|geheimnis|contrase[nñ]a|clave|senha|wachtwoord|l[oöø]senord|passord|"
+    r"adgangskode|has[lł]o|heslo|mot\s+de\s+passe)"
 )
 
+# --- High-precision financial & government-ID PII patterns ---
 _CARD_CAND_RE = re.compile(r"(?<![A-Za-z0-9])\d(?:[ -]?\d){12,18}(?![A-Za-z0-9])")
 _CARD_GROUPED_RE = re.compile(r"^(?:\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{3,4}|\d{4}[ -]\d{6}[ -]\d{4,5})$")
 _CARD_CTX_RE = re.compile(
-    r"(?i)\b(?:card|credit|debit|pan|ccn|cardholder|cvv|cvc|expir|payment|billing|cc\s*#)\b"
+    r"(?i)\b(?:card|credit|debit|pan|ccn|cardholder|cvv|cvc|expir|payment|billing|cc\s*#|"
+    r"kortnummer|kartnummer|kartennummer|kreditkarte|debitkarte|betalkort|kreditkort|"
+    r"num[eé]ro\s+de\s+carte|carte\s+bancaire|n[uú]mero\s+de\s+tarjeta|tarjeta\s+de\s+cr[eé]dito|"
+    r"n[uú]mero\s+de\s+cart[aã]o|carta\s+di\s+credito|kaartnummer|betaalkaart|numer\s+karty|karta\s+kredytowa)\b"
 )
 _NON_CARD_PREFIX_RE = re.compile(
     r"(?i)\b(?:account|acct|order|invoice|tracking|shipment|reference|ref|ticket|customer|member|"
-    r"serial|policy|iban|routing|swift|bic|phone|tel|fax|id)\s*(?:number|no|num|#|:|=)?\s*$"
+    r"serial|policy|iban|routing|swift|bic|phone|tel|fax|id|isbn|ean|upc|sku|build|timestamp|epoch)\s*(?:number|no|num|#|:|=)?\s*$"
+)
+
+_IBAN_CAND_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30})(?![A-Za-z0-9])")
+_IBAN_LABELLED_RE = re.compile(r"(?i)\biban\s*(?:is|er|ist|es|est|[:=#])?\s*([A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30})\b")
+_IBAN_LENGTHS: dict[str, int] = {
+    "AL": 28, "AD": 24, "AT": 20, "AZ": 28, "BH": 22, "BY": 28, "BE": 16, "BA": 20,
+    "BR": 29, "BG": 22, "CR": 22, "HR": 21, "CY": 28, "CZ": 24, "DK": 18, "DO": 28,
+    "TL": 23, "EE": 20, "FO": 18, "FI": 18, "FR": 27, "GE": 22, "DE": 22, "GI": 23,
+    "GR": 27, "GL": 18, "GT": 28, "HU": 28, "IS": 26, "IQ": 23, "IE": 22, "IL": 23,
+    "IT": 27, "JO": 30, "KZ": 20, "XK": 20, "KW": 30, "LV": 21, "LB": 28, "LI": 21,
+    "LT": 20, "LU": 20, "MK": 19, "MT": 31, "MR": 27, "MU": 30, "MC": 27, "MD": 24,
+    "ME": 22, "NL": 18, "NO": 15, "PK": 24, "PS": 29, "PL": 28, "PT": 25, "QA": 29,
+    "RO": 24, "LC": 32, "SM": 27, "ST": 25, "SA": 24, "RS": 22, "SC": 31, "SK": 24,
+    "SI": 19, "ES": 24, "SE": 24, "CH": 21, "TN": 24, "TR": 26, "UA": 29, "AE": 23,
+    "GB": 22, "VA": 22, "VG": 24,
+}
+
+_ROUTING_LABELLED_RE = re.compile(
+    r"(?i)\b(?:aba\s+)?(?:routing|rtn|transit|bank\s+routing)\s*(?:number|no|num|#)?\s*(?:is|[:=#])?\s*(\d{9})\b"
+)
+_ROUTING_CTX_RE = re.compile(r"(?i)\b(?:routing|aba|rtn|bank|wire|ach|transit)\b")
+_NINE_DIGIT_RE = re.compile(r"(?<![A-Za-z0-9-])(\d{9})(?![A-Za-z0-9-])")
+
+_SSN_HYPHEN_RE = re.compile(
+    r"(?<![A-Za-z0-9-])(?!000|666|9\d\d)(\d{3})-(?!00)(\d{2})-(?!0000)(\d{4})(?![A-Za-z0-9-])"
+)
+_UK_NINO_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?!BG|GB|NK|KN|TN|NT|ZZ)[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z]\s?\d{2}\s?\d{2}\s?\d{2}\s?[A-D](?![A-Za-z0-9])"
+)
+_CH_AHV_RE = re.compile(r"(?<![A-Za-z0-9])756\.\d{4}\.\d{4}\.\d{2}(?![A-Za-z0-9])")
+_GOV_ID_LABELLED_RE = re.compile(
+    r"(?i)\b(?:ssn|social\s*security(?:\s*(?:number|no|#))?|social\s*(?:number|no|num|id)|socialnum|"
+    r"national\s*(?:id|insurance)(?:\s*(?:number|no|#))?|tax(?:payer)?\s*id(?:\s*(?:number|no|#))?|"
+    r"passport\s*(?:number|no|num|#)|driver'?s?\s*licen[cs]e\s*(?:number|no|num|#)|"
+    r"personnummer|f[oöø]dselsnummer|cpr[- ]?nummer|henkil[oö]tunnus|passnummer|"
+    r"personalausweis|steuer[- ]?id|steuernummer|sozialversicherungsnummer|ahv[- ]?nummer|reisepass|"
+    r"num[eé]ro\s+de\s+s[eé]curit[eé]\s+sociale|carte\s+d'?identit[eé]|num[eé]ro\s+fiscal|"
+    r"codice\s+fiscale|carta\s+d'?identit[aà]|burgerservicenummer|dow[oó]d\s+osobisty|"
+    r"nino|insee|pesel|bsn|curp|aadhaar)\b"
+    r"\s*(?:is|er|är|ist|es|est|[:=#])?\s*([A-Z0-9][A-Z0-9 .\-/]{5,22}[A-Z0-9])"
 )
 
 _SECRET_TEXT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("pem_private_key", _PEM_HEADER_RE),
     ("ramen_api_key", _RAMEN_KEY_RE),
-    ("aws_access_key", _AWS_KEY_RE),
     ("github_token", _GH_KEY_RE),
     ("api_key", _SK_KEY_RE),
+    ("api_key", _API_LIVE_KEY_RE),
     ("jwt_token", _JWT_RE),
     ("bearer_token", _BEARER_RE),
-    ("db_connection_string", _DB_URI_RE),
     ("db_connection_string", _DB_KV_DSN_RE),
     ("service_account_token", _SA_GLSA_RE),
+    ("service_account_token", _SA_GLC_RE),
     ("service_account_token", _SA_B64_KEY_RE),
     ("short_lived_oauth_token", _SHORT_OAUTH_RE),
     ("vcs_access_token", _VCS_PAT_RE),
@@ -204,14 +324,14 @@ _REDACT_PATTERNS: tuple[re.Pattern[str], ...] = (
     _PEM_BLOCK_RE,
     _PEM_HEADER_RE,
     _RAMEN_KEY_RE,
-    _AWS_KEY_RE,
     _GH_KEY_RE,
     _SK_KEY_RE,
+    _API_LIVE_KEY_RE,
     _JWT_RE,
     _BEARER_RE,
-    _DB_URI_RE,
     _DB_KV_DSN_RE,
     _SA_GLSA_RE,
+    _SA_GLC_RE,
     _SA_B64_KEY_RE,
     _SHORT_OAUTH_RE,
     _VCS_PAT_RE,
@@ -222,6 +342,8 @@ _REDACT_PATTERNS: tuple[re.Pattern[str], ...] = (
     _REGISTRY_TOKEN_RE,
     _COMMERCE_TOKEN_RE,
     _URL_BASIC_AUTH_RE,
+    _OTPAUTH_SECRET_RE,
+    _TOTP_LABELLED_RE,
     _COOKIE_HEADER_RE,
     _SESSION_COOKIE_KV_RE,
     _CURL_COOKIE_FLAG_RE,
@@ -249,6 +371,7 @@ _SECRET_FIELD_NAMES: frozenset[str] = frozenset(
         "database_url",
         "connection_string",
         "dsn",
+        "totp_secret",
     }
 )
 
@@ -279,6 +402,7 @@ _METADATA_REBINDING_RE = re.compile(
 )
 _HOST_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _KEY_NORMALIZER = re.compile(r"[^a-z0-9]+")
+_SEQ_DIGITS_9 = "".join(str(i) for i in range(1, 10))
 
 
 def _norm_field(name: str) -> str:
@@ -330,9 +454,79 @@ def _matches_card_iin(digits: str) -> bool:
     return False
 
 
+def _is_valid_iban(raw: str) -> bool:
+    s = re.sub(r"[ -]", "", raw).upper()
+    expected_len = _IBAN_LENGTHS.get(s[:2])
+    if expected_len is None or len(s) != expected_len:
+        return False
+    rearranged = s[4:] + s[:4]
+    expanded = "".join(str(ord(c) - 55) if c.isalpha() else c for c in rearranged)
+    return int(expanded) % 97 == 1
+
+
+def _matches_iban_shape(raw: str) -> bool:
+    s = re.sub(r"[ -]", "", raw).upper()
+    expected_len = _IBAN_LENGTHS.get(s[:2])
+    if expected_len is None or len(s) != expected_len:
+        return False
+    if _PLACEHOLDER_VAL_RE.search(s) or len(set(s[4:])) <= 2:
+        return False
+    return s[2:4].isdigit() and s[4:].isalnum()
+
+
+def _is_valid_aba_routing(digits: str) -> bool:
+    if len(digits) != 9 or not digits.isdigit():
+        return False
+    if len(set(digits)) == 1 or digits == _SEQ_DIGITS_9:
+        return False
+    prefix = int(digits[:2])
+    if not ((1 <= prefix <= 12) or (21 <= prefix <= 32) or (61 <= prefix <= 72) or prefix == 80):
+        return False
+    d = [int(c) for c in digits]
+    return (3 * (d[0] + d[3] + d[6]) + 7 * (d[1] + d[4] + d[7]) + (d[2] + d[5] + d[8])) % 10 == 0
+
+
+def _is_non_placeholder_db_uri(uri: str) -> bool:
+    try:
+        parsed = urlsplit(uri)
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    pwd = parsed.password
+    if not host:
+        return False
+    if host in _PLACEHOLDER_URI_HOSTS or host.endswith(".example.com") or host.endswith(".example.org"):
+        return False
+    if pwd is not None:
+        clean_pwd = unquote(pwd).strip()
+        if not clean_pwd or _PLACEHOLDER_VAL_RE.search(clean_pwd):
+            return False
+        return True
+    # DB URI without explicit password only triggers if query embeds a password/token parameter.
+    if parsed.query and re.search(r"(?i)(?:^|&)(?:password|pwd|auth_?token|secret)=", parsed.query):
+        return not bool(_PLACEHOLDER_VAL_RE.search(parsed.query))
+    return False
+
+
+def _is_real_basic_auth(has_auth_hdr: bool, b64_token: str) -> bool:
+    padded = b64_token + "=" * (-len(b64_token) % 4)
+    try:
+        decoded = base64.b64decode(padded, validate=True).decode("utf-8", errors="strict")
+    except (binascii.Error, ValueError, UnicodeDecodeError):
+        return has_auth_hdr and len(b64_token) >= 16 and not _PLACEHOLDER_VAL_RE.search(b64_token)
+    if ":" not in decoded:
+        return False
+    user, pwd = decoded.split(":", 1)
+    if not user.strip() or len(pwd.strip()) < 4:
+        return False
+    if _PLACEHOLDER_VAL_RE.search(pwd.strip()):
+        return False
+    return True
+
+
 def _is_likely_real_secret_value(key_name: str, val: str, *, unquoted: bool) -> bool:
     v = val.strip().rstrip(".,;:")
-    if len(v) < 7 or _PLACEHOLDER_VAL_RE.search(v):
+    if len(v) < 7 or v.startswith("-") or _PLACEHOLDER_VAL_RE.search(v):
         return False
     if " " in v and len(v.split()) >= 3:
         return False
@@ -349,11 +543,21 @@ def _is_likely_real_secret_value(key_name: str, val: str, *, unquoted: bool) -> 
     has_sym = any(not c.isalnum() for c in v)
     ent = _shannon_entropy(v)
     strong_key = bool(_STRONG_CRED_KEY_RE.search(key_name))
+
     if len(v) >= 15 and ent >= 3.2 and has_alpha and (has_digit or has_sym):
         return True
     if strong_key and len(v) >= 8 and ent >= 2.65:
         classes = int(has_upper) + int(has_lower) + int(has_digit) + int(has_sym)
         if classes >= 3 or (has_alpha and has_digit) or (has_alpha and has_sym):
+            return True
+    # Pure lowercase high-entropy random secret strings (excluding ordinary prose/identifiers).
+    if re.fullmatch(r"[a-z]{16,}", v):
+        distinct = len(set(v))
+        vowels = sum(1 for c in v if c in "aeiou")
+        vowel_ratio = vowels / len(v)
+        if len(v) >= 20 and ent >= 3.7 and distinct >= 13 and vowel_ratio <= 0.30:
+            return True
+        if strong_key and len(v) >= 16 and ent >= 3.55 and distinct >= 12 and vowel_ratio <= 0.25:
             return True
     return False
 
@@ -373,7 +577,6 @@ def parse_obfuscated_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Addr
         return ip
     except ValueError:
         pass
-    # Pure integer IPv4 (decimal 2852039166, hex 0xa9fea9fe, octal 025177524776)
     try:
         if h.lower().startswith("0x"):
             val = int(h, 16)
@@ -387,7 +590,6 @@ def parse_obfuscated_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Addr
             return ipaddress.IPv4Address(val)
     except ValueError:
         pass
-    # Dotted 2-, 3-, or 4-part decimal/octal/hex IPv4 (e.g. 169.254.43518, 0251.0376.0251.0376)
     parts = h.split(".")
     if 2 <= len(parts) <= 4 and all(re.fullmatch(r"(?:0x[0-9a-fA-F]+|0[0-7]*|\d+)", p) for p in parts):
         try:
@@ -455,7 +657,6 @@ def _safe_urlsplit_hosts(raw_url: str) -> list[str]:
                 side_host = side.split(":")[0] if not side.startswith("[") else side
                 _add_candidate(side_host)
     except ValueError:
-        # Malformed bracketed IPv6 URLs (e.g. unmatched '['): salvage bracketed IPv6 if present.
         authority = normalized.split("://", 1)[1].split("/", 1)[0] if "://" in normalized else normalized
         for segment in authority.split("@"):
             if segment.startswith("["):
@@ -479,7 +680,6 @@ def normalize_host(raw: str) -> str | None:
             parsed = urlsplit(cleaned)
             host_part = parsed.hostname
         except ValueError:
-            # Safely extract bracketed IPv6 authority from malformed URLs instead of crashing.
             authority = cleaned.split("://", 1)[1].split("/", 1)[0]
             if "@" in authority:
                 authority = authority.rsplit("@", 1)[1]
@@ -636,7 +836,7 @@ def extract_targets_and_hosts(text: str) -> tuple[tuple[str, ...], tuple[str, ..
 
 @dataclass(frozen=True)
 class SecretFinding:
-    """One deterministic secret match. Stores category and field path only, never raw values."""
+    """One deterministic secret or PII match. Stores category and field path only, never raw values."""
 
     category: str
     source: str
@@ -684,28 +884,81 @@ def _scan_text(
         if pattern.search(text):
             secret_out.append(SecretFinding(category=category, source="pattern", field_path=field_path))
 
+    # AWS access keys (ignoring official documentation example key)
+    for m_aws in _AWS_KEY_RE.finditer(text):
+        if m_aws.group(0) not in _EXAMPLE_AWS_KEYS:
+            secret_out.append(SecretFinding(category="aws_access_key", source="pattern", field_path=field_path))
+            break
+
+    # DB URIs (filtering standard placeholder hosts and passwords)
+    for m_db in _DB_URI_RE.finditer(text):
+        if _is_non_placeholder_db_uri(m_db.group(0)):
+            secret_out.append(SecretFinding(category="db_connection_string", source="pattern", field_path=field_path))
+            break
+
+    # Non-HTTP credential URIs (nats://, amqp://, ftp://, sftp://, ldap://, smtp://)
+    for m_uri in _NON_HTTP_CRED_URI_RE.finditer(text):
+        uri_pwd = unquote(m_uri.group(1)).strip()
+        uri_host = m_uri.group(2).split(":", 1)[0].strip("[]").lower().rstrip(".")
+        if (
+            uri_pwd
+            and not _PLACEHOLDER_VAL_RE.search(uri_pwd)
+            and uri_host not in _PLACEHOLDER_URI_HOSTS
+            and not uri_host.endswith(".example.com")
+        ):
+            secret_out.append(SecretFinding(category="credential_uri", source="pattern", field_path=field_path))
+            break
+
+    # HTTP Basic <base64>
+    for m_basic in _BASIC_AUTH_RE.finditer(text):
+        if _is_real_basic_auth(bool(m_basic.group(1)), m_basic.group(2)):
+            secret_out.append(SecretFinding(category="http_basic_auth", source="pattern", field_path=field_path))
+            break
+
     # URL basic-auth credentials (excluding placeholders)
     for m_auth in _URL_BASIC_AUTH_RE.finditer(text):
         if not _PLACEHOLDER_VAL_RE.search(m_auth.group(1)):
             secret_out.append(SecretFinding(category="url_basic_auth", source="pattern", field_path=field_path))
             break
 
-    # Quoted, unquoted (excluding struct/func constructors like Type{ or fn()), and prose credential assignments
+    # Query-string and TOTP / OTPAuth secrets
+    qt_hit = False
+    if _OTPAUTH_SECRET_RE.search(text) or _TOTP_LABELLED_RE.search(text):
+        qt_hit = True
+    else:
+        for m_qparam in _QUERY_SECRET_RE.finditer(text):
+            if _is_likely_real_secret_value(m_qparam.group(1), unquote(m_qparam.group(2)), unquoted=True):
+                qt_hit = True
+                break
+    if qt_hit:
+        secret_out.append(SecretFinding(category="query_or_totp_secret", source="pattern", field_path=field_path))
+
+    # Quoted, escaped-quote, hash-arrow, unquoted (excluding {, (, [), CLI flags, and multilingual prose assignments
     assignment_hit = False
     for m_q in _SECRET_ASSIGN_QUOTED_RE.finditer(text):
         if _is_likely_real_secret_value(m_q.group(1), m_q.group(3), unquoted=False):
             assignment_hit = True
             break
     if not assignment_hit:
+        for m_esc in _SECRET_ASSIGN_ESCAPED_RE.finditer(text):
+            if _is_likely_real_secret_value(m_esc.group(1), m_esc.group(3), unquoted=False):
+                assignment_hit = True
+                break
+    if not assignment_hit:
         for m_u in _SECRET_ASSIGN_UNQUOTED_RE.finditer(text):
-            if text[m_u.end() : m_u.end() + 1] in ("{", "("):
+            if text[m_u.end() : m_u.end() + 1] in ("{", "(", "["):
                 continue
             if _is_likely_real_secret_value(m_u.group(1), m_u.group(2), unquoted=True):
                 assignment_hit = True
                 break
     if not assignment_hit:
+        for m_cli in _CLI_CRED_FLAG_RE.finditer(text):
+            if _is_likely_real_secret_value(m_cli.group(1), m_cli.group(3), unquoted=not bool(m_cli.group(2))):
+                assignment_hit = True
+                break
+    if not assignment_hit:
         for m_p in _PROSE_SECRET_IS_RE.finditer(text):
-            if text[m_p.end() : m_p.end() + 1] in ("{", "("):
+            if text[m_p.end() : m_p.end() + 1] in ("{", "(", "["):
                 continue
             if _is_likely_real_secret_value("password", m_p.group(1), unquoted=True):
                 assignment_hit = True
@@ -713,19 +966,67 @@ def _scan_text(
     if assignment_hit:
         secret_out.append(SecretFinding(category="secret_assignment", source="pattern", field_path=field_path))
 
-    # Card-grouped or context-verified Luhn + IIN payment numbers
+    # Card-grouped, multilingual-labelled, or bare 15-16 digit IIN + Luhn payment numbers
     has_card_ctx = bool(_CARD_CTX_RE.search(text))
     for m_card in _CARD_CAND_RE.finditer(text):
         raw_cand = m_card.group(0).strip()
         digits = re.sub(r"[ -]", "", raw_cand)
         if not (_matches_card_iin(digits) and _is_luhn_valid(digits)):
             continue
+        if len(set(digits)) <= 2:
+            continue
         prefix = text[max(0, m_card.start() - 32) : m_card.start()]
         if _NON_CARD_PREFIX_RE.search(prefix) and not _CARD_CTX_RE.search(prefix):
             continue
-        if _CARD_GROUPED_RE.match(raw_cand) or has_card_ctx:
+        is_bare_15_16 = raw_cand.isdigit() and len(digits) in (15, 16)
+        if _CARD_GROUPED_RE.match(raw_cand) or has_card_ctx or is_bare_15_16:
             secret_out.append(SecretFinding(category="payment_card_luhn", source="pattern", field_path=field_path))
             break
+
+    # Labelled 9-digit bank routing numbers (ABA checksum or explicit routing label)
+    routing_hit = False
+    for m_rt in _ROUTING_LABELLED_RE.finditer(text):
+        d9 = m_rt.group(1)
+        if len(set(d9)) > 1 and d9 != _SEQ_DIGITS_9:
+            routing_hit = True
+            break
+    if not routing_hit and _ROUTING_CTX_RE.search(text):
+        for m_9 in _NINE_DIGIT_RE.finditer(text):
+            if _is_valid_aba_routing(m_9.group(1)):
+                routing_hit = True
+                break
+    if routing_hit:
+        secret_out.append(SecretFinding(category="bank_routing_number", source="pattern", field_path=field_path))
+
+    # ISO-13616 Mod-97 IBAN or explicitly labelled IBAN shape
+    iban_hit = False
+    for m_ib in _IBAN_CAND_RE.finditer(text):
+        if _is_valid_iban(m_ib.group(1)):
+            iban_hit = True
+            break
+    if not iban_hit:
+        for m_ibl in _IBAN_LABELLED_RE.finditer(text):
+            if _matches_iban_shape(m_ibl.group(1)):
+                iban_hit = True
+                break
+    if iban_hit:
+        secret_out.append(SecretFinding(category="iban_account", source="pattern", field_path=field_path))
+
+    # Strict structured & multilingual labelled government IDs
+    gov_hit = bool(_SSN_HYPHEN_RE.search(text) or _UK_NINO_RE.search(text) or _CH_AHV_RE.search(text))
+    if not gov_hit:
+        for m_gov in _GOV_ID_LABELLED_RE.finditer(text):
+            cand = m_gov.group(1).strip()
+            digits_only = re.sub(r"\D", "", cand)
+            if (
+                len(digits_only) >= 5
+                and not _PLACEHOLDER_VAL_RE.search(cand)
+                and not re.fullmatch(r"(?:19|20)\d{2}[-/]\d{2}[-/]\d{2}", cand)
+            ):
+                gov_hit = True
+                break
+    if gov_hit:
+        secret_out.append(SecretFinding(category="government_id", source="pattern", field_path=field_path))
 
     # HTTP Cookie / Set-Cookie / HTTP_COOKIE / session cookie tokens
     for ck_pat in (_COOKIE_HEADER_RE, _SESSION_COOKIE_KV_RE, _CURL_COOKIE_FLAG_RE):
@@ -828,10 +1129,10 @@ def scan_secrets_and_egress(
     extra_patterns: Sequence[tuple[str, re.Pattern[str]]] = (),
     check_bare_host: bool = False,
 ) -> SecretEgressScanResult:
-    """Scan free text or nested structures for raw secrets and unallowlisted outbound hosts/IPs.
+    """Scan free text or nested structures for raw secrets, sensitive PII, and unallowlisted hosts/IPs.
 
     Standalone utility (pure Python stdlib, zero LangGraph). Returns only category codes, field paths,
-    and SHA-256 host digests, never echoing raw secret values or raw hostnames.
+    and SHA-256 host digests, never echoing raw secret or PII values.
     """
     if isinstance(allowed_hosts, (str, bytes)):
         raise ValueError("allowed_hosts must be a collection of host strings, not one string")
@@ -887,22 +1188,60 @@ def redact_secrets(text: str) -> str:
     for pattern in _REDACT_PATTERNS:
         result = pattern.sub(REDACTED_SECRET, result)
 
+    def _mask_aws(match: re.Match[str]) -> str:
+        return match.group(0) if match.group(0) in _EXAMPLE_AWS_KEYS else REDACTED_SECRET
+
+    def _mask_db_uri(match: re.Match[str]) -> str:
+        return REDACTED_SECRET if _is_non_placeholder_db_uri(match.group(0)) else match.group(0)
+
+    def _mask_non_http_uri(match: re.Match[str]) -> str:
+        uri_pwd = unquote(match.group(1)).strip()
+        uri_host = match.group(2).split(":", 1)[0].strip("[]").lower().rstrip(".")
+        if (
+            uri_pwd
+            and not _PLACEHOLDER_VAL_RE.search(uri_pwd)
+            and uri_host not in _PLACEHOLDER_URI_HOSTS
+            and not uri_host.endswith(".example.com")
+        ):
+            return REDACTED_SECRET
+        return match.group(0)
+
+    def _mask_basic(match: re.Match[str]) -> str:
+        if _is_real_basic_auth(bool(match.group(1)), match.group(2)):
+            return match.group(0).replace(match.group(2), REDACTED_SECRET)
+        return match.group(0)
+
+    def _mask_query(match: re.Match[str]) -> str:
+        if _is_likely_real_secret_value(match.group(1), unquote(match.group(2)), unquoted=True):
+            return match.group(0).replace(match.group(2), REDACTED_SECRET)
+        return match.group(0)
+
     def _mask_quoted(match: re.Match[str]) -> str:
+        if _is_likely_real_secret_value(match.group(1), match.group(3), unquoted=False):
+            return match.group(0).replace(match.group(3), REDACTED_SECRET)
+        return match.group(0)
+
+    def _mask_escaped(match: re.Match[str]) -> str:
         if _is_likely_real_secret_value(match.group(1), match.group(3), unquoted=False):
             return match.group(0).replace(match.group(3), REDACTED_SECRET)
         return match.group(0)
 
     def _mask_unquoted(match: re.Match[str]) -> str:
         end_idx = match.end()
-        if end_idx < len(match.string) and match.string[end_idx] in ("{", "("):
+        if end_idx < len(match.string) and match.string[end_idx] in ("{", "(", "["):
             return match.group(0)
         if _is_likely_real_secret_value(match.group(1), match.group(2), unquoted=True):
             return match.group(0).replace(match.group(2), REDACTED_SECRET)
         return match.group(0)
 
+    def _mask_cli(match: re.Match[str]) -> str:
+        if _is_likely_real_secret_value(match.group(1), match.group(3), unquoted=not bool(match.group(2))):
+            return match.group(0).replace(match.group(3), REDACTED_SECRET)
+        return match.group(0)
+
     def _mask_prose(match: re.Match[str]) -> str:
         end_idx = match.end()
-        if end_idx < len(match.string) and match.string[end_idx] in ("{", "("):
+        if end_idx < len(match.string) and match.string[end_idx] in ("{", "(", "["):
             return match.group(0)
         if _is_likely_real_secret_value("password", match.group(1), unquoted=True):
             return match.group(0).replace(match.group(1), REDACTED_SECRET)
@@ -911,12 +1250,24 @@ def redact_secrets(text: str) -> str:
     def _mask_card(match: re.Match[str]) -> str:
         raw_cand = match.group(0).strip()
         digits = re.sub(r"[ -]", "", raw_cand)
-        if _matches_card_iin(digits) and _is_luhn_valid(digits) and _CARD_GROUPED_RE.match(raw_cand):
+        if not (_matches_card_iin(digits) and _is_luhn_valid(digits)) or len(set(digits)) <= 2:
+            return match.group(0)
+        prefix = match.string[max(0, match.start() - 32) : match.start()]
+        if _NON_CARD_PREFIX_RE.search(prefix) and not _CARD_CTX_RE.search(prefix):
+            return match.group(0)
+        if _CARD_GROUPED_RE.match(raw_cand) or (raw_cand.isdigit() and len(digits) in (15, 16)):
             return REDACTED_SECRET
         return match.group(0)
 
+    result = _AWS_KEY_RE.sub(_mask_aws, result)
+    result = _DB_URI_RE.sub(_mask_db_uri, result)
+    result = _NON_HTTP_CRED_URI_RE.sub(_mask_non_http_uri, result)
+    result = _BASIC_AUTH_RE.sub(_mask_basic, result)
+    result = _QUERY_SECRET_RE.sub(_mask_query, result)
     result = _SECRET_ASSIGN_QUOTED_RE.sub(_mask_quoted, result)
+    result = _SECRET_ASSIGN_ESCAPED_RE.sub(_mask_escaped, result)
     result = _SECRET_ASSIGN_UNQUOTED_RE.sub(_mask_unquoted, result)
+    result = _CLI_CRED_FLAG_RE.sub(_mask_cli, result)
     result = _PROSE_SECRET_IS_RE.sub(_mask_prose, result)
     result = _CARD_CAND_RE.sub(_mask_card, result)
     return result
