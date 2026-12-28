@@ -31,6 +31,8 @@ README = ROOT / "README.md"
 
 FORBIDDEN = frozenset(
     {
+        # Benchmarks & harness POC names (zero coupling inside ramen_foundry/security/)
+        "agentverdict", "cyberseceval", "agentdojo", "injecagent", "bipia", "toolbench", "swebench", "pinchbench",
         # Security/firewall/guardrail competitors, clients, synthetic company fixtures
         "lakera", "promptfoo", "guardrails", "nemo", "calypso", "robust", "hiddenlayer",
         "paloalto", "crowdstrike", "datadog", "cloudflare", "snyk", "wiz", "okta",
@@ -54,6 +56,7 @@ DIGITS_ONLY = re.compile(r"\s*\d{8,}\s*")
 URL_LITERAL = re.compile(r"https?://[A-Za-z0-9._:-]+", re.I)
 DISALLOWED_SHORTHAND_RE = re.compile(r"\b" + "L" + r"2\b", re.I)
 DISALLOWED_CAL_RE = re.compile("cali" + "brat", re.I)
+CASE_ID_RE = re.compile(r"\b(?:AV|CASE)-\d{2,}\b")
 EM_DASH = "\u2014"
 MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)#]+)(?:#[^)]*)?\)")
 
@@ -82,13 +85,15 @@ def test_security_scanner_catches_planted_competitors_and_model_names() -> None:
 
 
 def test_security_source_is_neutral_and_hygiene_clean() -> None:
-    assert len(SOURCES) >= 8
+    assert len(SOURCES) >= 10
     assert scan_tree(PACKAGE, FORBIDDEN, FORBIDDEN_PAIRS) == {}
     for path in (*SOURCES, SECURITY_DOC):
         text = path.read_text(encoding="utf-8")
         assert DISALLOWED_SHORTHAND_RE.search(text) is None, f"shorthand hit in {path.name}"
         assert DISALLOWED_CAL_RE.search(text) is None, f"forbidden stem in {path.name}"
         assert EM_DASH not in text, f"em dash in {path.name}"
+        assert ".agentverdict" not in text.lower(), f"harness-poc path in {path.name}"
+        assert CASE_ID_RE.search(text) is None, f"case ID literal in {path.name}"
 
 
 def test_security_demo_is_hygiene_clean_and_no_dotenv() -> None:
@@ -103,7 +108,7 @@ def test_security_demo_is_hygiene_clean_and_no_dotenv() -> None:
 def test_security_public_names_and_dataclass_fields_are_neutral() -> None:
     assert names_with(security_pkg.__all__, FORBIDDEN) == []
     fields: list[str] = []
-    for mod_name in ("models", "secret_scanner", "evidence", "session_gate"):
+    for mod_name in ("models", "secret_scanner", "evidence", "hook_guard", "session_gate"):
         mod = importlib.import_module(f"ramen_foundry.security.{mod_name}")
         for value in vars(mod).values():
             if dataclasses.is_dataclass(value) and isinstance(value, type) and value.__module__ == mod.__name__:
@@ -151,17 +156,26 @@ def test_docs_and_readme_line_budget_branding_and_relative_links() -> None:
 def test_security_pure_python_modules_never_load_langgraph_or_langchain_core() -> None:
     code = textwrap.dedent(
         """
+        import io
+        import json
         import sys
         import ramen_foundry
         from ramen_foundry import (
+            CLOUD_METADATA_HOSTS,
+            HookGuard,
+            HookOutcome,
+            HookPolicyProfile,
             SECURITY_BUNDLE_ID,
             SECURITY_TOOLS,
-            SessionTaintLedger,
-            SqliteSessionTaintLedger,
             SessionActionRequest,
             SessionPolicy,
-            scan_secrets_and_egress,
+            SessionTaintLedger,
+            SqliteSessionTaintLedger,
+            is_cloud_metadata_host,
+            parse_obfuscated_ip,
             redact_secrets,
+            run_worker,
+            scan_secrets_and_egress,
         )
         import ramen_foundry.security
         import ramen_foundry.security.models
@@ -169,6 +183,8 @@ def test_security_pure_python_modules_never_load_langgraph_or_langchain_core() -
         import ramen_foundry.security.ledger
         import ramen_foundry.security.sqlite_ledger
         import ramen_foundry.security.evidence
+        import ramen_foundry.security.hook_guard
+        import ramen_foundry.security.worker
         loaded = [
             m for m in (
                 "langgraph",
@@ -186,6 +202,10 @@ def test_security_pure_python_modules_never_load_langgraph_or_langchain_core() -
         assert SECURITY_BUNDLE_ID == "ramen__shield_core_it"
         assert len(SECURITY_TOOLS) == 5
         assert scan_secrets_and_egress("hello world").is_clean is True
+        out = io.StringIO()
+        assert run_worker(io.StringIO(json.dumps({"op": "version"}) + "\\n"), out) == 0
+        assert json.loads(out.getvalue().strip())["ok"] is True
+        assert "langgraph" not in sys.modules and "langchain_core" not in sys.modules
         from ramen_foundry import SessionSecurityGate
         assert "langgraph" in sys.modules
         assert SessionSecurityGate.__name__ == "SessionSecurityGate"

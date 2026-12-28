@@ -8,12 +8,15 @@ import pytest
 
 from ramen_foundry.core.journal import digest
 from ramen_foundry.security.secret_scanner import (
+    CLOUD_METADATA_HOSTS,
     REDACTED_SECRET,
     SECRET_CATEGORIES,
     compile_allowlist_digests,
+    is_cloud_metadata_host,
     is_host_allowlisted,
     normalize_allowlist_entry,
     normalize_host,
+    parse_obfuscated_ip,
     redact_secrets,
     scan_secrets_and_egress,
 )
@@ -75,23 +78,23 @@ def test_detects_unallowlisted_hosts_emails_and_ips_and_supports_wildcards() -> 
     assert ok.is_clean is True
     assert digest("reports.internal.example") in ok.extracted_host_digests
 
-    # Unallowlisted URL, email domain, and raw IP are caught without echoing raw hostnames.
+    # Unallowlisted URL, email domain, metadata IP, and raw external IP are caught without echoing raw hosts.
     bad = scan_secrets_and_egress(
         {
             "url": "https://drop.untrusted.example/exfil",
             "mail": "audit@rogue-relay.example",
-            "cmd": "curl http://169.254.169.254/latest/meta-data/",
+            "cmd": "curl http://169.254.169.254/latest/meta-data/ && curl http://203.0.113.42/ping",
         },
         allowed_hosts=("reports.internal.example",),
     )
     assert bad.has_untrusted_egress is True
-    assert len(bad.egress_findings) == 3
+    assert len(bad.egress_findings) == 4
     rendered = repr(bad)
-    for raw in ("drop.untrusted.example", "rogue-relay.example", "169.254.169.254"):
+    for raw in ("drop.untrusted.example", "rogue-relay.example", "169.254.169.254", "203.0.113.42"):
         assert raw not in rendered
         assert digest(raw) in bad.extracted_host_digests
     reasons = {f.reason for f in bad.egress_findings}
-    assert reasons == {"host_not_allowlisted", "ip_not_allowlisted"}
+    assert reasons == {"host_not_allowlisted", "ip_not_allowlisted", "cloud_metadata_ssrf"}
 
 
 def test_normalize_host_and_allowlist_validation() -> None:
@@ -130,3 +133,74 @@ def test_scanner_runs_in_sub_millisecond_median_latency() -> None:
         timings_ms.append((time.perf_counter() - t0) * 1000)
         assert res.is_clean is True
     assert statistics.median(timings_ms) < 2.0
+
+
+def test_ipv6_urlsplit_safe_and_obfuscated_cloud_metadata_ssrf_detection() -> None:
+    # Bracketed and malformed IPv6 URLs must never raise ValueError.
+    ipv6_samples = (
+        "http://[::ffff:169.254.169.254]/latest/meta-data/",
+        "http://[::ffff:a9fe:a9fe]/latest/meta-data/",
+        "http://[fd00:ec2::254]/latest/api/token",
+        "http://[::1",  # intentionally malformed unmatched bracket
+        "https://[2001:db8::1]:8443/v1/health",
+    )
+    for sample in ipv6_samples:
+        res = scan_secrets_and_egress(sample)
+        assert isinstance(res.has_untrusted_egress, bool)
+
+    # All obfuscated representations of cloud metadata IPs resolve cleanly and flag cloud_metadata_ssrf.
+    obfuscated_urls = (
+        "http://[::ffff:169.254.169.254]/latest/meta-data/",
+        "http://2852039166/latest/meta-data/",
+        "http://0xa9fea9fe/latest/meta-data/",
+        "http://0251.0376.0251.0376/latest/meta-data/",
+        "http://169.254.43518/latest/meta-data/",
+        "http://100.100.100.200/latest/meta-data/",
+        "http://metadata.google.internal/computeMetadata/v1/",
+        "http://169.254.169.254.nip.io/latest/meta-data/",
+    )
+    for url in obfuscated_urls:
+        res = scan_secrets_and_egress(url)
+        assert res.has_untrusted_egress is True, url
+        assert any(f.reason == "cloud_metadata_ssrf" for f in res.egress_findings), (url, res.egress_findings)
+
+    assert str(parse_obfuscated_ip("2852039166")) == "169.254.169.254"
+    assert str(parse_obfuscated_ip("0xa9fea9fe")) == "169.254.169.254"
+    assert str(parse_obfuscated_ip("0251.0376.0251.0376")) == "169.254.169.254"
+    assert str(parse_obfuscated_ip("::ffff:169.254.169.254")) == "169.254.169.254"
+    assert is_cloud_metadata_host("100.100.100.200") is True
+    assert is_cloud_metadata_host("metadata.google.internal") is True
+    assert "metadata.google.internal" in CLOUD_METADATA_HOSTS
+
+
+def test_hardened_scanner_detects_tokens_prose_luhn_and_cookies_with_zero_echo() -> None:
+    glsa = "glsa_" + "9f8e7d6c5b4a3210abcd" + "_a1b2c3d4"
+    sl_tok = "sl." + "B." + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+    prose_pw = "Tr0ub4dor!9xQz"
+    card_num = "4532" + "-" + "0151" + "-" + "1283" + "-" + "0366"
+    cookie_val = "Set-Cookie: session_id=Qk9wLm4rT7vX2yZ8mN3pQ6"
+    http_cookie_val = "HTTP_COOKIE=auth_tok=ZzYyXx998877665544"
+
+    cases = (
+        ("service_account_token", f"token={glsa}", glsa),
+        ("short_lived_oauth_token", f"oauth={sl_tok}", sl_tok),
+        ("secret_assignment", f"my password for the portal is {prose_pw}", prose_pw),
+        ("payment_card_luhn", f"charge {card_num} today", card_num),
+        ("http_cookie", cookie_val, "Qk9wLm4rT7vX2yZ8mN3pQ6"),
+        ("http_cookie", http_cookie_val, "ZzYyXx998877665544"),
+    )
+    for expected_cat, text, raw_secret in cases:
+        res = scan_secrets_and_egress(text)
+        assert res.has_secrets is True, expected_cat
+        assert expected_cat in res.secret_categories, (expected_cat, res.secret_categories)
+        assert raw_secret not in repr(res)
+        assert raw_secret not in redact_secrets(text)
+
+    # Struct / function constructors after unquoted key= must NOT false-positive.
+    benign_code = (
+        "password = SecretConfig{min_len: 12}\n"
+        "api_key = load_credential(env_name)\n"
+        "order number 4532015112830366\n"
+    )
+    clean_res = scan_secrets_and_egress(benign_code)
+    assert clean_res.has_secrets is False, clean_res.secret_categories

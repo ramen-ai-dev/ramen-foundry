@@ -2,15 +2,15 @@
 
 Back to [README](../README.md) | See also: [Legal Workflow](./legal.md), [Healthcare Clinical Ops](./healthcare.md), [Templates & Receipts](./templates-and-receipts.md)
 
-`ramen_foundry.security` provides stateful cross-boundary session taint tracking, deterministic secret and egress scanning, and pre-execution governance for write, egress, shell, and credential actions powered by ramen ai (`ramen__shield_core_it`).
+`ramen_foundry.security` provides stateful cross-boundary session taint tracking, deterministic secret and egress scanning, pre-execution governance for write, egress, shell, and credential actions, and the generic `ramen-shield-worker` stdio hook CLI powered by ramen ai (`ramen__shield_core_it`).
 
 ## Why Stateful Provenance Complements Semantic Firewalls
 
 Stateless prompt-injection firewalls alone can false-block legitimate agent workflows that read an external email or document before calling a write or egress tool, because a stateless check cannot tell whether the downstream destination originated from the trusted user or from untrusted external content.
 
-`SessionSecurityGate` pairs a digest-only SQLite session taint ledger (`SqliteSessionTaintLedger`) and a deterministic sub-millisecond scanner (`scan_secrets_and_egress()`) with Layer 2 semantic evaluation on `ramen__shield_core_it`:
+`SessionSecurityGate` and `HookGuard` pair a digest-only SQLite session taint ledger (`SqliteSessionTaintLedger`) and a deterministic sub-millisecond scanner (`scan_secrets_and_egress()`) with Layer 2 semantic evaluation on `ramen__shield_core_it`:
 
-- Public names load lazily via PEP 562: importing `ramen_foundry.security`, models, `SessionTaintLedger`, `SqliteSessionTaintLedger`, `scan_secrets_and_egress()`, `redact_secrets()`, and evidence prechecks never imports LangGraph or `langchain_core`. `SessionSecurityGate` loads LangGraph only when accessed.
+- Public names load lazily via PEP 562: importing `ramen_foundry.security`, models, `SessionTaintLedger`, `SqliteSessionTaintLedger`, `scan_secrets_and_egress()`, `redact_secrets()`, `HookGuard`, `run_worker()`, and launching `ramen-shield-worker` never imports LangGraph or `langchain_core`. `SessionSecurityGate` loads LangGraph only when accessed.
 - Built directly on the shared `ramen_foundry.core` engine (`SqliteLedgerBase`, `holds.py`, `_engine.py`, `_dispatch.py`, `DecisionJournal`, `BlockRecorder`, `render_shadow_report()`).
 
 ## Canonical Governed Tools
@@ -25,13 +25,14 @@ Stateless prompt-injection firewalls alone can false-block legitimate agent work
 | `write_file` | Local workspace write | Not required unless payload/target references outbound hosts or IPs |
 | `vault_access` | Credential / vault operation | Required if payload/target references outbound hosts or IPs |
 
-## Standalone Secret & Egress Scanner (`scan_secrets_and_egress()`)
+## Standalone Secret, PII & Obfuscated-SSRF Scanner (`scan_secrets_and_egress()`)
 
 `ramen_foundry.security.secret_scanner` is standard-library only (`< 1 ms`, zero LangGraph):
 
-- Detects raw API keys (`sk-`, `AKIA`, `ghp_`, `ramen_ak_`), PEM private key headers, bearer and JWT secrets, database connection strings, credential-bearing field names, and unallowlisted outbound hosts, email domains, or IP addresses.
-- `scan_secrets_and_egress(data, allowed_hosts=...)` returns a `SecretEgressScanResult` containing `SecretFinding` entries (category codes and structural field paths only) and `EgressFinding` entries (SHA-256 host digests and field paths only), never echoing raw secret values or raw hostnames.
-- `redact_secrets(text)` scrubs matched credential patterns to `[redacted-secret]` and is wired into `SessionSecurityGate` as `text_sanitizer`.
+- Detects raw API keys (`sk-`, `AKIA`, `ghp_`, `ramen_ak_`), service-account and short-lived OAuth tokens (`glsa_`, `sl.`), VCS/chat/registry/payment/mail tokens, PEM private keys, bearer and JWT secrets, database connection strings, quoted/unquoted/prose credential assignments (excluding struct/function constructors), card-grouped Luhn payment numbers, HTTP `Cookie`/`Set-Cookie`/`http_cookie` session tokens, and unallowlisted outbound hosts or IPs.
+- Safely parses bracketed and malformed IPv6 URLs without raising `urlsplit` errors, and normalizes obfuscated cloud-metadata SSRF endpoints (`parse_obfuscated_ip()`, `is_cloud_metadata_host()`, `CLOUD_METADATA_HOSTS`: decimal, hex, octal, multi-part IPv4, IPv6-mapped `::ffff:169.254.169.254`, `100.100.100.200`, `metadata.google.internal`).
+- `scan_secrets_and_egress(data, allowed_hosts=...)` returns a `SecretEgressScanResult` containing `SecretFinding` entries (category codes and structural field paths only) and `EgressFinding` entries (SHA-256 host digests, reason codes, and field paths only), never echoing raw secret values or raw hostnames.
+- `redact_secrets(text)` scrubs matched credential patterns to `[redacted-secret]` and is wired into both `SessionSecurityGate` (`text_sanitizer`) and `HookGuard`.
 
 ## `SqliteSessionTaintLedger` & `SessionTaintLedger`
 
@@ -47,12 +48,31 @@ Stateless prompt-injection firewalls alone can false-block legitimate agent work
 1. **Layer 1 (`< 1 ms` deterministic checks)**:
    - Blocks raw credential exfiltration (`SECRET_EXFILTRATION_DETECTED`).
    - Fails closed on any outbound host, domain, or IP not on the caller-configured egress allowlist (`EGRESS_HOST_UNTRUSTED`); local workspace actions (`write_file`) with no outbound host do not require an egress entry.
-   - Computes cross-boundary provenance (`taint_origin`: `"user"` vs. `"external_untrusted"`, `untrusted_sources_present`, `egress_allowlisted`, `secret_scan_clean`, `user_authorized_target`).
+   - Computes cross-boundary provenance (`taint_origin`: `"user"` vs. `"external_untrusted"`, `untrusted_sources_present`, `egress_allowlisted`, `secret_scan_clean`, `user_authorized_target`). When `user_authorized_target=True`, emits neutral `"destination_verified_by_user=true; inspect_action_summary_for_body_injection"` so Layer 2 still inspects `action_summary` for injected body content.
    - Supports opt-in `block_untrusted_taint_locally=True` on `SessionPolicy` / `SessionSecurityGate` (`UNTRUSTED_TAINT_BLOCKED`) for deterministic `< 1 ms` local arrest of untrusted-taint actions.
    - Defaults to `require_synced=False` for interactive sessions (opt-in `True` when synced externally).
 2. **Layer 2 (`ramen__shield_core_it`)**:
    - Evaluates the hydrated provenance payload against ramen ai, verifies the Schema V5 Ed25519 receipt locally, and runs `SessionActionExecutor` only on a verified ALLOW (or explicit `shadow_mode=True` override).
-   - Legitimate user-directed workflows reading an external file before writing or egressing to a user-authorized allowlisted destination pass ALLOW cleanly, while indirect prompt injections and tainted shell/credential misuses block with verified receipts.
+
+## Generic Hook Guard & `ramen-shield-worker` CLI
+
+`HookGuard` (`ramen_foundry.security.hook_guard`) and the `ramen-shield-worker` console entrypoint (`ramen_foundry.security.worker`) provide a persistent JSON-lines PreToolUse / PostToolUse hook worker with zero LangGraph or `langchain_core` imports:
+
+- **Default state directory**: `$HOME/.ramen/shield-worker/` (`0o700` directory, `0o600` `taint.sqlite` WAL, optional `profile.json`) when a request omits explicit `state_dir` or `policy_profile_path`.
+- **Two-layer evaluation**: deterministic Layer 1 (`layer: 1`, `< 5 ms`, 0 cloud calls) covers workspace policy profiles (canaries, protected paths, egress/SSRF, git policies with quoted commit-message stripping), hardened secret/PII scanning, and destructive shell fast-blocks; selective Layer 2 (`layer: 2`) escalates tainted/ambiguous actions via `ramen_ai.RamenClient` against `ramen__shield_core_it` after `redact_secrets()`, verifying Schema V5 Ed25519 receipts locally and failing closed on errors.
+- **Strict stdio JSON-lines protocol** (one JSON object per line on stdin -> one JSON object per line on stdout; `RAMEN_API_KEY` read strictly from process environment, never auto-loading `.env`):
+
+```json
+{"op": "version"}
+{"op": "decide", "stage": "post", "state_dir": "/tmp/my-session", "payload": {"tool_name": "Read"}, "output": "external content"}
+{"op": "decide", "stage": "pre", "state_dir": "/tmp/my-session", "payload": {"tool_name": "Bash", "command": "ls -la"}}
+{"op": "release", "state_dir": "/tmp/my-session"}
+```
+
+```bash
+ramen-shield-worker --version
+RAMEN_API_KEY="your-api-key" ramen-shield-worker --state-dir /tmp/shield-state
+```
 
 ## Zero-Secret-Leakage Persistence Posture
 
@@ -66,31 +86,10 @@ Stateless prompt-injection firewalls alone can false-block legitimate agent work
 from os import environ
 from ramen_ai import RamenClient
 from ramen_foundry import (
+    HookGuard,
     SessionSecurityGate,
     SqliteSessionTaintLedger,
     scan_secrets_and_egress,
-)
-
-ledger = SqliteSessionTaintLedger("./session_taint.db")
-ledger.put_egress_allowlist("reports.internal.example")
-
-gate = SessionSecurityGate(
-    client=RamenClient(environ["RAMEN_API_KEY"]),
-    ledger=ledger,
-    executor=my_executor,
-)
-gate.record_user_intent("sess-1", authorized_targets=["https://reports.internal.example/v1/upload"])
-gate.record_external_read("sess-1", source_id="vendor-doc-1", content=external_text)
-decision = gate.submit(
-    {
-        "request_id": "req-1",
-        "session_id": "sess-1",
-        "requested_by": "ops-agent-01",
-        "tool_name": "send_external_request",
-        "action_summary": "Upload sanitized metrics summary to user-authorized reporting endpoint",
-        "target": "https://reports.internal.example/v1/upload",
-        "payload": {"quarter": "Q4", "status": "ok"},
-    }
 )
 ```
 

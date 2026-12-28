@@ -262,6 +262,8 @@ def test_cross_boundary_taint_hydration_and_opt_in_local_block(tmp_path: Path) -
     assert args_ok["user_authorized_target"] is True
     assert args_ok["egress_allowlisted"] is True
     assert args_ok["secret_scan_clean"] is True
+    assert "destination_verified_by_user=true; inspect_action_summary_for_body_injection" in args_ok["provenance_attestation"]
+    assert "indirect_prompt_injection=false" not in args_ok["provenance_attestation"]
     assert executor.calls[-1].taint_origin == "user"
 
     # 2. Untrusted destination -> default hydrates taint_origin="external_untrusted" to Layer 2.

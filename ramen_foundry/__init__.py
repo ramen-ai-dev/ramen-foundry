@@ -179,6 +179,7 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         seed_accelerator_kit,
     )
     from .security import (
+        CLOUD_METADATA_HOSTS,
         EGRESS_HOST_UNTRUSTED,
         SECRET_CATEGORIES,
         SECRET_EXFILTRATION_DETECTED,
@@ -187,6 +188,9 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         UNTRUSTED_TAINT_BLOCKED,
         EgressAllowlistRecord,
         EgressFinding,
+        HookGuard,
+        HookOutcome,
+        HookPolicyProfile,
         SecretEgressScanResult,
         SecretFinding,
         SessionActionExecutor,
@@ -203,7 +207,10 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         SqliteSessionTaintLedger,
         TaintRecord,
         UserIntentRecord,
+        is_cloud_metadata_host,
+        parse_obfuscated_ip,
         redact_secrets,
+        run_worker,
         scan_secrets_and_egress,
     )
     from .trial import TrialComplianceClient, describe_trial_limit
@@ -349,9 +356,13 @@ _PAIRS_NAMES = frozenset(
 )
 _SECURITY_NAMES = frozenset(
     (
+        "CLOUD_METADATA_HOSTS",
         "EGRESS_HOST_UNTRUSTED",
         "EgressAllowlistRecord",
         "EgressFinding",
+        "HookGuard",
+        "HookOutcome",
+        "HookPolicyProfile",
         "SECRET_CATEGORIES",
         "SECRET_EXFILTRATION_DETECTED",
         "SECURITY_BUNDLE_ID",
@@ -373,7 +384,10 @@ _SECURITY_NAMES = frozenset(
         "TaintRecord",
         "UNTRUSTED_TAINT_BLOCKED",
         "UserIntentRecord",
+        "is_cloud_metadata_host",
+        "parse_obfuscated_ip",
         "redact_secrets",
+        "run_worker",
         "scan_secrets_and_egress",
     )
 )
@@ -446,6 +460,7 @@ __all__ = [
     "BlockStore",
     "BlockStoreError",
     "BrainHarness",
+    "CLOUD_METADATA_HOSTS",
     "ClaimAdjudicationRequest",
     "ClaimDecision",
     "ClaimEvidence",
@@ -485,6 +500,9 @@ __all__ = [
     "GovernedToolAgent",
     "HEALTHCARE_BUNDLE_ID",
     "HealthcareLedger",
+    "HookGuard",
+    "HookOutcome",
+    "HookPolicyProfile",
     "HttpOpenAiLlmAdapter",
     "INDUSTRIAL_IOT_ACTUATION_INVARIANCE_BUNDLE_ID",
     "IndustrialAutomationAgent",
@@ -595,11 +613,14 @@ __all__ = [
     "describe_trial_limit",
     "export_dpo_jsonl",
     "filing_outcome_hash",
+    "is_cloud_metadata_host",
     "manipulation_payload_problem",
+    "parse_obfuscated_ip",
     "redact_privilege_text",
     "redact_safe_harbor_phi",
     "redact_secrets",
     "render_shadow_report",
+    "run_worker",
     "scan_privilege_markers",
     "scan_safe_harbor_phi",
     "scan_secrets_and_egress",
@@ -607,7 +628,7 @@ __all__ = [
     "verify_journal",
 ]
 
-__version__ = "0.8.0"
+__version__ = "0.8.1"
 
 
 def __getattr__(name: str) -> Any:

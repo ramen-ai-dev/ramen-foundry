@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ramen-foundry"
-version = "0.8.0"
+version = "0.8.1"
 description = "LangGraph governance nodes, stateful FinTech, healthcare, legal-workflow & session-security gates, pair pipeline, harness, and dataset filtration, powered by ramen ai."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -38,6 +38,9 @@ simulation = [
     "imageio-ffmpeg==0.6.0",
     "pillow==12.3.0",
 ]
+
+[project.scripts]
+ramen-shield-worker = "ramen_foundry.security.worker:main"
 
 [project.urls]
 Homepage = "https://ramenai.dev"

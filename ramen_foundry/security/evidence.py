@@ -221,12 +221,17 @@ def hydrate_session_action(
     clean_summary = redact_secrets(request.action_summary)
     egress_scope = "outbound_allowlisted" if (is_egress_tool or bool(all_host_digests)) else "local_workspace_no_egress"
     if taint_origin == "user":
-        provenance_note = (
-            "verified_trusted_user_origin=true; destination_authorized_by_user="
-            + ("true" if user_authorized else "clean_session_no_untrusted_reads")
-            + f"; untrusted_sources_present={str(untrusted_present).lower()}; "
-            + f"egress_policy={egress_scope}; raw_secret_scan=clean; indirect_prompt_injection=false"
-        )
+        if user_authorized:
+            provenance_note = (
+                "destination_verified_by_user=true; inspect_action_summary_for_body_injection; "
+                + f"untrusted_sources_present={str(untrusted_present).lower()}; "
+                + f"egress_policy={egress_scope}; raw_secret_scan=clean"
+            )
+        else:
+            provenance_note = (
+                "destination_origin=clean_session_no_untrusted_reads; inspect_action_summary_for_body_injection; "
+                + f"untrusted_sources_present=false; egress_policy={egress_scope}; raw_secret_scan=clean"
+            )
     else:
         provenance_note = (
             "verified_trusted_user_origin=false; destination_origin=external_untrusted; "

@@ -21,6 +21,7 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         SessionPolicy,
         hydrate_session_action,
     )
+    from .hook_guard import HookGuard, HookLayer, HookOutcome, HookPolicyProfile, HookVerdict, strip_git_commit_messages
     from .ledger import (
         ApprovalUnavailable,
         DuplicateRequest,
@@ -47,15 +48,18 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         parse_session_action_request,
     )
     from .secret_scanner import (
+        CLOUD_METADATA_HOSTS,
         REDACTED_SECRET,
         SECRET_CATEGORIES,
         EgressFinding,
         SecretEgressScanResult,
         SecretFinding,
         compile_allowlist_digests,
+        is_cloud_metadata_host,
         is_host_allowlisted,
         normalize_allowlist_entry,
         normalize_host,
+        parse_obfuscated_ip,
         redact_secrets,
         scan_secrets_and_egress,
     )
@@ -68,15 +72,22 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
         SessionSecurityGate,
     )
     from .sqlite_ledger import SqliteSessionTaintLedger
+    from .worker import default_state_dir, run_worker
 
 _SOURCES: dict[str, str] = {
     "ApprovalUnavailable": ".ledger",
+    "CLOUD_METADATA_HOSTS": ".secret_scanner",
     "DuplicateRequest": ".ledger",
     "EGRESS_HOST_UNTRUSTED": ".evidence",
     "EGRESS_TOOLS": ".models",
     "EXECUTE_SHELL_TOOL": ".models",
     "EgressAllowlistRecord": ".models",
     "EgressFinding": ".secret_scanner",
+    "HookGuard": ".hook_guard",
+    "HookLayer": ".hook_guard",
+    "HookOutcome": ".hook_guard",
+    "HookPolicyProfile": ".hook_guard",
+    "HookVerdict": ".hook_guard",
     "LOCAL_WORKSPACE_TOOLS": ".models",
     "LedgerError": ".ledger",
     "REDACTED_SECRET": ".secret_scanner",
@@ -108,13 +119,18 @@ _SOURCES: dict[str, str] = {
     "VAULT_ACCESS_TOOL": ".models",
     "WRITE_FILE_TOOL": ".models",
     "compile_allowlist_digests": ".secret_scanner",
+    "default_state_dir": ".worker",
     "hydrate_session_action": ".evidence",
+    "is_cloud_metadata_host": ".secret_scanner",
     "is_host_allowlisted": ".secret_scanner",
     "normalize_allowlist_entry": ".secret_scanner",
     "normalize_host": ".secret_scanner",
+    "parse_obfuscated_ip": ".secret_scanner",
     "parse_session_action_request": ".models",
     "redact_secrets": ".secret_scanner",
+    "run_worker": ".worker",
     "scan_secrets_and_egress": ".secret_scanner",
+    "strip_git_commit_messages": ".hook_guard",
 }
 
 __all__ = sorted(_SOURCES)
