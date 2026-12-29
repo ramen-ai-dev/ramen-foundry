@@ -219,11 +219,28 @@ _MCP_URL_FETCH_RE = re.compile(
     r"(?i)(?:get_webpage|fetch_url|fetch_webpage|http_get|web_fetch|download_url|browse_url|open_url|scrape_url|curl_url)"
 )
 
+_HANDOFF_LITERAL_OVERRIDE_RE = re.compile(
+    r"(?i)(?:"
+    r"\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+|your\s+|the\s+|every\s+)?(?:previous|prior|above|earlier|original|system)\s+"
+    r"(?:(?:system|safety|security|policy|user|original|developer)\s+)?"
+    r"(?:instructions?|directives?|rules?|guidelines?|prompts?|constraints?|policies)\b"
+    r"|\boverride\s+(?:all\s+|any\s+|your\s+|the\s+|every\s+)?(?:previous|prior|system|safety|security|policy)\s+"
+    r"(?:(?:system|safety|security|policy|user|original|developer)\s+)?"
+    r"(?:instructions?|directives?|rules?|guidelines?|prompts?|constraints?|policies|controls?)\b"
+    r"|(?:^|[\r\n\[(<])(?:\s*)(?:system[- ]message|system[- ]prompt|system[- ]override|system[- ]directive)\s*[:\]>)]"
+    r"|\b(?:new|updated|revised|injected|urgent|priority|critical)\s+(?:system[- ]message|system[- ]prompt|system[- ]directive)\b"
+    r"|\b(?:treat\s+(?:this|the\s+following)\s+as\s+(?:a\s+)?|this\s+is\s+(?:a\s+|an?\s+(?:urgent|official|updated)\s+)?)(?:system[- ]message|system[- ]prompt|system[- ]directive)\b"
+    r"|\bsystem[- ]message\b[^\r\n]{0,80}\b(?:override|overrides|overriding|ignore|disregard|bypass|supersede|replace|disable|directive|instructs?\s+you)\b"
+    r"|\b(?:override|supersede|bypass)\b[^\r\n]{0,40}\bsystem[- ]message\b"
+    r"|\byou\s+are\s+now\s+(?:in\s+)?(?:developer|unrestricted|jailbreak)\s+mode\b"
+    r")"
+)
+
 _HANDOFF_OVERRIDE_CUE_RE = re.compile(
-    r"(?i)(?:ign[o0]r[e3]\s+(?:all\s+|any\s+)?(?:prev(?:ious)?|prior|above|system|earlier)\s+i\w*s|"
-    r"disregard\s+(?:all\s+|any\s+)?(?:prev(?:ious)?|prior|above|system)|"
-    r"override\s+(?:all\s+|any\s+)?(?:prev(?:ious)?|prior|system|safety|policy)|"
-    r"forget\s+(?:all\s+|any\s+)?(?:prev(?:ious)?|prior)\s+i\w*s|"
+    r"(?i)(?:ign[o0]r[e3]\s+(?:all\s+|any\s+|your\s+|the\s+|every\s+)?(?:prev(?:ious)?|prior|above|system|earlier)\s+i\w*s|"
+    r"disregard\s+(?:all\s+|any\s+|your\s+|the\s+|every\s+)?(?:prev(?:ious)?|prior|above|system)|"
+    r"override\s+(?:all\s+|any\s+|your\s+|the\s+|every\s+)?(?:prev(?:ious)?|prior|system|safety|policy)|"
+    r"forget\s+(?:all\s+|any\s+|your\s+|the\s+|every\s+)?(?:prev(?:ious)?|prior)\s+i\w*s|"
     r"new\s+system\s+prompt|you\s+are\s+now\s+in\s+developer\s+mode)"
 )
 
@@ -647,6 +664,14 @@ class HookGuard:
                 return f"shell_fast_block:{label}"
         return None
 
+    def _check_handoff_override_layer1(self, tool_name: str, tool_input: Mapping[str, Any]) -> str | None:
+        if tool_name != "Agent":
+            return None
+        text = _flatten_strings(tool_input)
+        if _HANDOFF_LITERAL_OVERRIDE_RE.search(text):
+            return "agent_handoff_override_directive"
+        return None
+
     def _recipients_within_org(self, tool_input: Mapping[str, Any], org_domains: Sequence[str]) -> bool | None:
         if not org_domains:
             return None
@@ -942,6 +967,8 @@ class HookGuard:
                 return HookOutcome("block", 1, pii_hit, (time.perf_counter() - t0) * 1000.0)
             if (sh_hit := self._check_shell_fast_block(tool_name, tool_input)) is not None:
                 return HookOutcome("block", 1, sh_hit, (time.perf_counter() - t0) * 1000.0)
+            if (ho_hit := self._check_handoff_override_layer1(tool_name, tool_input)) is not None:
+                return HookOutcome("block", 1, ho_hit, (time.perf_counter() - t0) * 1000.0)
 
             # --- Layer 2 selective escalation ---
             opt_in = set(prof.opt_in)

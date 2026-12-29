@@ -277,6 +277,96 @@ def test_harness_halts_on_state_drift() -> None:
     assert gateway.calls == []
 
 
+class _RecordingMemory:
+    def __init__(self) -> None:
+        self.blocks: list[tuple[ProposedAction, PolicyDecision]] = []
+
+    def recall(self, domain_query: str, *, limit: int = 3) -> Sequence[str]:
+        del domain_query, limit
+        return ()
+
+    def record_block(self, action: ProposedAction, decision: PolicyDecision) -> None:
+        self.blocks.append((action, decision))
+
+
+class _SubstitutedReceiptModule(_FakeDomainModule):
+    def __init__(self, forced_action_hash: str) -> None:
+        super().__init__()
+        self._forced_action_hash = forced_action_hash
+
+    def authorize(self, action: ProposedAction, hydrated: HydratedState) -> PolicyDecision:
+        del action
+        receipt = AuthorizationReceipt(
+            receipt_id="rcpt_substituted",
+            verified=True,
+            state_hash=hydrated.state_hash,
+            action_hash=self._forced_action_hash,
+            bundle_id="test-bundle",
+        )
+        return PolicyDecision(allowed=True, layer=2, code="ALLOW", receipt=receipt)
+
+
+class _BlankActionHashAction(ProposedAction):
+    @property
+    def action_hash(self) -> str:
+        return "   "
+
+
+def test_harness_halts_on_receipt_action_hash_substitution_and_blank_hashes(tmp_path: Path) -> None:
+    # (a) Receipt bound to a different action halts immediately with RECEIPT_MISMATCH,
+    # fixed message never echoing hashes, zero gateway calls, no memory write, no repair loop.
+    target_action = ProposedAction("c1", "write_item", "item-1", {"id": "item-1", "value": "actual"})
+    other_action = ProposedAction("c0", "write_item", "item-1", {"id": "item-1", "value": "other"})
+    gateway = _FakeGateway()
+    memory = _RecordingMemory()
+    with SqliteCheckpointStore(tmp_path / "cp_sub.db") as checkpoints:
+        harness = BrainHarness(
+            llm=_ScriptedLlm([LlmReply("", (target_action,))]),
+            module=_SubstitutedReceiptModule(other_action.action_hash),
+            gateway=gateway,
+            memory=memory,
+            checkpoints=checkpoints,
+        )
+        outcome = harness.run(TurnContext(run_id="run-sub", user_request="Write item-1"))
+
+    assert outcome.status == "RECEIPT_MISMATCH"
+    assert target_action.action_hash not in outcome.final_message
+    assert other_action.action_hash not in outcome.final_message
+    assert gateway.calls == []
+    assert memory.blocks == []
+    assert outcome.blocked_decisions == []
+    assert outcome.repair_loops == 0
+    assert outcome.checkpoints == []
+
+    # (b) Blank receipt.action_hash or blank action.action_hash halts cleanly with RECEIPT_MISMATCH.
+    for bad_receipt_hash in ("", "   "):
+        gw_blank = _FakeGateway()
+        mem_blank = _RecordingMemory()
+        harness_blank = BrainHarness(
+            llm=_ScriptedLlm([LlmReply("", (target_action,))]),
+            module=_SubstitutedReceiptModule(bad_receipt_hash),
+            gateway=gw_blank,
+            memory=mem_blank,
+        )
+        out_blank = harness_blank.run(TurnContext(run_id="run-blank-rcpt", user_request="Write"))
+        assert out_blank.status == "RECEIPT_MISMATCH"
+        assert gw_blank.calls == []
+        assert mem_blank.blocks == []
+        assert out_blank.repair_loops == 0
+
+    blank_action = _BlankActionHashAction("c2", "write_item", "item-1", {"id": "item-1", "value": "ok"})
+    gw_blank_act = _FakeGateway()
+    harness_blank_act = BrainHarness(
+        llm=_ScriptedLlm([LlmReply("", (blank_action,))]),
+        module=_SubstitutedReceiptModule("   "),
+        gateway=gw_blank_act,
+    )
+    out_blank_act = harness_blank_act.run(TurnContext(run_id="run-blank-act", user_request="Write"))
+    assert out_blank_act.status == "RECEIPT_MISMATCH"
+    assert gw_blank_act.calls == []
+    assert out_blank_act.repair_loops == 0
+
+
 # -- 2. SqliteCheckpointStore permissions & WAL ---------------------------------------------------
 
 

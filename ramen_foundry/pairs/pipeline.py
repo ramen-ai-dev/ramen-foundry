@@ -28,6 +28,7 @@ from ..harness.contracts import (
     ToolSpec,
     TurnContext,
     ValidationResult,
+    receipt_matches_action,
 )
 from ..harness.harness import BrainHarness
 from .diversity import DiversityGuard
@@ -66,10 +67,16 @@ class _DryRunGateway:
         receipt: AuthorizationReceipt,
         expected_state_hash: str,
     ) -> ExecutionResult:
-        if not receipt.verified or receipt.state_hash != expected_state_hash:
+        if (
+            not receipt.verified
+            or not isinstance(expected_state_hash, str)
+            or not expected_state_hash.strip()
+            or receipt.state_hash != expected_state_hash
+            or not receipt_matches_action(receipt, action)
+        ):
             return ExecutionResult(
                 executed=False,
-                output="BLOCKED: receipt verification or state-hash binding failed.",
+                output="BLOCKED: receipt verification, state-hash, or action-hash binding failed.",
                 error="RECEIPT_OR_STATE_MISMATCH",
             )
         return ExecutionResult(
@@ -261,6 +268,17 @@ class PairPipeline:
             metadata=dict(seed.metadata),
         )
         outcome = harness.run(ctx)
+
+        if outcome.status in ("STATE_DRIFT", "RECEIPT_MISMATCH"):
+            return (
+                None,
+                PairRejection(
+                    seed_id=seed.seed_id,
+                    stage="generation",
+                    code=outcome.status,
+                    reason=f"BrainHarness halted with status={outcome.status} before execution.",
+                ),
+            )
 
         if not tracer.blocked_events:
             return (

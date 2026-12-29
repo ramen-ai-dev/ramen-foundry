@@ -156,12 +156,23 @@ class LlmReply:
     tool_calls: tuple[ProposedAction, ...] = ()
 
 
+def receipt_matches_action(receipt: AuthorizationReceipt, action: ProposedAction) -> bool:
+    """Return True iff receipt.action_hash and action.action_hash are both non-blank and equal."""
+    r_hash = receipt.action_hash
+    a_hash = action.action_hash
+    if not isinstance(r_hash, str) or not isinstance(a_hash, str):
+        return False
+    if not r_hash.strip() or not a_hash.strip():
+        return False
+    return r_hash == a_hash
+
+
 @dataclass
 class HarnessOutcome:
     """Final structured outcome of a BrainHarness run."""
 
     run_id: str
-    status: str  # COMPLETED | ESCALATED_OSCILLATION | MAX_TURNS | STATE_DRIFT
+    status: str  # COMPLETED | ESCALATED_OSCILLATION | MAX_TURNS | STATE_DRIFT | RECEIPT_MISMATCH
     final_message: str
     executed_actions: list[ExecutionResult] = field(default_factory=list)
     blocked_decisions: list[PolicyDecision] = field(default_factory=list)
@@ -223,4 +234,5 @@ __all__ = [
     "TurnContext",
     "ValidationResult",
     "canonical_hash",
+    "receipt_matches_action",
 ]

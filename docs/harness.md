@@ -19,7 +19,7 @@ Importing `ramen_foundry`, `ramen_foundry.harness`, or any module inside `ramen_
 | 3. Bounded pre-steering & lesson recall | Prepends at most 2 scrubbed guides from `DomainModule.pre_steer(ctx, hydrated)` and at most 3 scrubbed procedural directives from `MemoryPort.recall(...)` into system context. |
 | 4. Multi-layer validation & verified receipt authorization | Validates Layer 0 schema (`SCHEMA_INVALID`), short-circuits read-only tools (`is_write=False`) via `execute_read`, checks cross-turn idempotency via `SqliteCheckpointStore.has_executed()`, runs Layer 1 `DomainModule.validate()`, then runs Layer 2 `DomainModule.authorize()` requiring `decision.allowed` and a verified `AuthorizationReceipt`. |
 | 5. Oscillation escalation | Halts with `HarnessOutcome.status == "ESCALATED_OSCILLATION"` if the planner repeats an identical blocked `action_hash` on `(action_type, object_id)`, reaches `max_repair_loops` (default `2`), or receives unchanged steering across consecutive blocks. |
-| 6. Pre-execution state-drift halt | Re-hydrates `DomainModule.hydrate(ctx)` immediately before calling `ExecutionGateway.execute(...)`; if `fresh.state_hash != hydrated.state_hash` or `fresh.state_hash != decision.receipt.state_hash`, halts with `status == "STATE_DRIFT"` without executing a side effect. |
+| 6. Pre-execution receipt & state-drift halt | Immediately before calling `ExecutionGateway.execute(...)`, verifies `receipt.action_hash` and `action.action_hash` are both non-blank and equal (halting immediately with `status == "RECEIPT_MISMATCH"`, zero gateway execution, no memory write, and no repair loop on mismatch), then re-hydrates `DomainModule.hydrate(ctx)` and halts with `status == "STATE_DRIFT"` if `fresh.state_hash != hydrated.state_hash` or `fresh.state_hash != decision.receipt.state_hash`. |
 
 ## `SqliteCheckpointStore` & `has_executed()` Idempotency
 
@@ -55,7 +55,7 @@ Importing `ramen_foundry`, `ramen_foundry.harness`, or any module inside `ramen_
 | `MemoryPort` | Procedural block recording (`record_block`) and lesson recall (`recall`) |
 | `HydratedState`, `ProposedAction`, `ToolSpec`, `TurnContext` | Immutable state, action (`canonical_hash`), schema, and turn records |
 | `ValidationResult`, `PolicyDecision`, `AuthorizationReceipt` | Layer 1/2 verdict and verified receipt envelopes |
-| `HarnessOutcome`, `RunCheckpoint`, `SteeringContext` | Run summary, digest checkpoint, and rendered steering block |
+| `HarnessOutcome`, `RunCheckpoint`, `SteeringContext` | Run summary (`COMPLETED`, `ESCALATED_OSCILLATION`, `MAX_TURNS`, `STATE_DRIFT`, `RECEIPT_MISMATCH`), digest checkpoint, and rendered steering block |
 
 ## Quickstart & Offline CLI Demo
 

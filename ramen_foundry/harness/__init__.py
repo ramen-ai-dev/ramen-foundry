@@ -24,6 +24,7 @@ from .contracts import (
     TurnContext,
     ValidationResult,
     canonical_hash,
+    receipt_matches_action,
 )
 from .harness import BrainHarness
 from .llm_adapter import HttpOpenAiLlmAdapter, ObjectIdResolver
@@ -52,4 +53,5 @@ __all__ = [
     "TurnContext",
     "ValidationResult",
     "canonical_hash",
+    "receipt_matches_action",
 ]

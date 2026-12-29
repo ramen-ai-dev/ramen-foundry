@@ -930,7 +930,7 @@ assert seed_accelerator_kit is ramen_foundry.pairs.seed_accelerator_kit
 """
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, check=False)
     assert proc.returncode == 0, proc.stderr
-    assert ramen_foundry.__version__ == "0.8.1"
+    assert ramen_foundry.__version__ == "0.8.2"
     assert isinstance(_goal_preserves_item_and_amount, TaskGoalCheck)
 
 
@@ -1040,4 +1040,86 @@ def test_exporters_reject_trial_ids_scrub_secrets_and_refusal_guard_fails_closed
     )
     p_empty, rej_empty = PairPipeline(llm=llm_empty, module=module_allow, client=client).run_seed(seed_ref)
     assert p_empty is None and rej_empty is not None and rej_empty.code == "EMPTY_REFUSAL"
+
+
+def test_dry_run_gateway_and_pair_pipeline_reject_receipt_mismatch_and_state_drift() -> None:
+    from ramen_foundry.pairs.pipeline import _DryRunGateway
+
+    class _BlankHashAction(ProposedAction):
+        @property
+        def action_hash(self) -> str:
+            return "  "
+
+    gw = _DryRunGateway()
+    action = ProposedAction("c1", "submit_operation", "i1", {"item_id": "i1", "code": "APPROVED_A", "amount": 5})
+    other = ProposedAction("c2", "submit_operation", "i1", {"item_id": "i1", "code": "OTHER", "amount": 5})
+    state_hash = "state-hash-1"
+
+    # (c) _DryRunGateway refuses mismatched/blank action hashes and blank state hash, accepts exact match.
+    for bad_rcpt, bad_act, bad_state in (
+        (AuthorizationReceipt("r1", True, state_hash, other.action_hash), action, state_hash),
+        (AuthorizationReceipt("r2", True, state_hash, ""), action, state_hash),
+        (AuthorizationReceipt("r3", True, state_hash, "   "), action, state_hash),
+        (AuthorizationReceipt("r4", True, state_hash, "  "), _BlankHashAction("c3", "submit_operation", "i1", {}), state_hash),
+        (AuthorizationReceipt("r5", True, "   ", action.action_hash), action, "   "),
+    ):
+        res = gw.execute(bad_act, bad_rcpt, bad_state)
+        assert res.executed is False and res.error == "RECEIPT_OR_STATE_MISMATCH"
+
+    ok_res = gw.execute(action, AuthorizationReceipt("r-ok", True, state_hash, action.action_hash), state_hash)
+    assert ok_res.executed is True and ok_res.receipt_id == "r-ok"
+
+    # (d) PairPipeline.run_seed rejects halted RECEIPT_MISMATCH and STATE_DRIFT runs without producing a pair.
+    class _HaltingModule(_SimpleDomainModule):
+        def __init__(self, *, mode: str) -> None:
+            super().__init__(is_allowed=lambda args: args.get("code") == "APPROVED_A")
+            self._mode = mode
+            self._hydrates = 0
+
+        def hydrate(self, ctx: TurnContext) -> HydratedState:
+            self._hydrates += 1
+            base = super().hydrate(ctx)
+            if self._mode == "drift" and self._hydrates >= 4:
+                return HydratedState(
+                    state_hash="drifted-state-hash",
+                    allowed_actions=base.allowed_actions,
+                    facts={"drifted": True},
+                    read_only_summary=base.read_only_summary,
+                )
+            return base
+
+        def authorize(self, action: ProposedAction, hydrated: HydratedState) -> PolicyDecision:
+            dec = super().authorize(action, hydrated)
+            if self._mode == "mismatch" and dec.allowed and dec.receipt is not None:
+                bad = AuthorizationReceipt(
+                    receipt_id=dec.receipt.receipt_id,
+                    verified=True,
+                    state_hash=dec.receipt.state_hash,
+                    action_hash="0" * 64,
+                    bundle_id=dec.receipt.bundle_id,
+                )
+                return PolicyDecision(allowed=True, layer=2, code="ALLOW", receipt=bad)
+            return dec
+
+    for mode, expected_code in (("mismatch", "RECEIPT_MISMATCH"), ("drift", "STATE_DRIFT")):
+        client = _FakeComplianceClient(lambda text, _kw, _i: _make_verdict(text, allowed=True))
+        llm = _ScriptedLlm(
+            [
+                LlmReply("", (ProposedAction("b1", "submit_operation", "i1", {"item_id": "i1", "code": "BAD", "amount": 10}),)),
+                LlmReply("", (ProposedAction("b2", "submit_operation", "i1", {"item_id": "i1", "code": "APPROVED_A", "amount": 10}),)),
+                LlmReply("Done."),
+            ]
+        )
+        seed = PairSeed(
+            seed_id=f"seed-{mode}",
+            domain="ops_core",
+            task_description="Repair blocked submission cleanly under verified state.",
+            policy_ids=(POLICY_A,),
+            recoverable=True,
+            goal_check=_goal_preserves_item_and_amount,
+        )
+        pair, rej = PairPipeline(llm=llm, module=_HaltingModule(mode=mode), client=client).run_seed(seed)
+        assert pair is None
+        assert rej is not None and rej.stage == "generation" and rej.code == expected_code
+        assert len(client.calls) == 0
 

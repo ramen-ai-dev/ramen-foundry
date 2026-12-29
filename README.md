@@ -1,6 +1,6 @@
 # ramen foundry
 
-[![PyPI 0.8.1](https://img.shields.io/badge/PyPI-0.8.1-blue.svg)](https://pypi.org/project/ramen-foundry/)
+[![PyPI 0.8.2](https://img.shields.io/badge/PyPI-0.8.2-blue.svg)](https://pypi.org/project/ramen-foundry/)
 [![Python 3.10-3.13](https://img.shields.io/badge/Python-3.10--3.13-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -130,6 +130,7 @@ Run the offline suite with `pytest -q` (no network or credentials required). Opt
 - **Evaluation Access**: keyless `--trial` / `TrialComplianceClient` for quick local testing, or request an API key with BYOK provider routing at [ramenai.dev/pricing](https://ramenai.dev/pricing).
 - **Enterprise & Foundry**: dedicated enterprise bundles (`fintech`, `healthcare`, `legal`, `authorization`, `eligibility`, `provenance`, `industrial`), managed-provider inference, and deployment support at [ramenai.dev/pricing](https://ramenai.dev/pricing) and [ramenai.dev/docs](https://ramenai.dev/docs).
 - **Resources**: [Platform](https://ramenai.dev) · [Docs](https://ramenai.dev/docs) · [llms.txt](https://ramenai.dev/llms.txt) · [Examples](examples/README.md) · [SDKs & Integrations](https://github.com/ramen-ai-dev/ramen-ai-integrations)
+- **Maintenance**: This repository is maintained internally and does not accept external pull requests; please open an Issue to report bugs or security findings.
 
 ## License
 

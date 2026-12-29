@@ -25,6 +25,7 @@ from .contracts import (
     SteeringContext,
     ToolSpec,
     TurnContext,
+    receipt_matches_action,
 )
 
 _PII_RE = re.compile(
@@ -256,6 +257,13 @@ class BrainHarness:
                             }
                         )
                         continue
+
+                    if not receipt_matches_action(decision.receipt, action):
+                        outcome.status = "RECEIPT_MISMATCH"
+                        outcome.final_message = (
+                            "Halted before side effect: verified receipt action_hash did not match the proposed action."
+                        )
+                        return outcome
 
                     fresh = self.module.hydrate(ctx)
                     if fresh.state_hash != hydrated.state_hash or fresh.state_hash != decision.receipt.state_hash:
