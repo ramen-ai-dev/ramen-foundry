@@ -1,6 +1,6 @@
 # ramen foundry
 
-[![PyPI 0.8.3](https://img.shields.io/badge/PyPI-0.8.3-blue.svg)](https://pypi.org/project/ramen-foundry/)
+[![PyPI 0.8.4](https://img.shields.io/badge/PyPI-0.8.4-blue.svg)](https://pypi.org/project/ramen-foundry/)
 [![Python 3.10-3.13](https://img.shields.io/badge/Python-3.10--3.13-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 

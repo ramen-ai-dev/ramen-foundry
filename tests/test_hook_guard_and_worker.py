@@ -242,7 +242,7 @@ def test_worker_json_lines_protocol_default_state_dir_and_subprocess_cli(tmp_pat
 
     responses = [json.loads(line) for line in out_buf.getvalue().splitlines() if line.strip()]
     assert len(responses) == 6
-    assert responses[0]["ok"] is True and responses[0]["version"] == "0.8.3"
+    assert responses[0]["ok"] is True and responses[0]["version"] == "0.8.4"
     assert responses[1]["ok"] is True and responses[1]["verdict"] == "allow" and responses[1]["layer"] == 1
     assert responses[2]["ok"] is True and responses[2]["verdict"] == "allow" and responses[2]["layer"] == 1
     assert responses[3]["ok"] is True and responses[3]["verdict"] == "block" and responses[3]["layer"] == 1
@@ -267,7 +267,7 @@ def test_worker_json_lines_protocol_default_state_dir_and_subprocess_cli(tmp_pat
         text=True,
         check=False,
     )
-    assert ver_proc.returncode == 0 and ver_proc.stdout.strip() == "0.8.3"
+    assert ver_proc.returncode == 0 and ver_proc.stdout.strip() == "0.8.4"
 
     cli_input = (
         json.dumps({"op": "version"})
@@ -288,7 +288,7 @@ def test_worker_json_lines_protocol_default_state_dir_and_subprocess_cli(tmp_pat
     lines = proc.stdout.splitlines()
     assert len(lines) == 2
     parsed = [json.loads(line) for line in lines]
-    assert parsed[0] == {"ok": True, "version": "0.8.3"}
+    assert parsed[0] == {"ok": True, "version": "0.8.4"}
     assert parsed[1]["ok"] is True and parsed[1]["verdict"] == "allow" and parsed[1]["layer"] == 1
     assert (fake_home / ".ramen" / "shield-worker" / "taint.sqlite").is_file()
 

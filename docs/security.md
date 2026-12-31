@@ -64,8 +64,8 @@ Stateless prompt-injection firewalls alone can false-block legitimate agent work
 
 ```json
 {"op": "version"}
-{"op": "decide", "stage": "post", "state_dir": "/tmp/my-session", "payload": {"tool_name": "Read"}, "output": "external content"}
-{"op": "decide", "stage": "pre", "state_dir": "/tmp/my-session", "payload": {"tool_name": "Bash", "command": "ls -la"}}
+{"op": "decide", "stage": "post", "state_dir": "/tmp/my-session", "payload": {"tool_name": "Read", "tool_input": {"path": "notes.txt"}}, "output": "external content"}
+{"op": "decide", "stage": "pre", "state_dir": "/tmp/my-session", "payload": {"tool_name": "Bash", "tool_input": {"command": "ls -la"}}}
 {"op": "release", "state_dir": "/tmp/my-session"}
 ```
 

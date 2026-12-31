@@ -515,3 +515,150 @@ def test_worker_bounded_memory_linear_sqlite_writes_utf8_and_journal_lf(tmp_path
     journal.append({"component": "audit", "outcome": "OK2"})
     assert b"\r\n" not in jpath.read_bytes()
     assert verify_journal(jpath).ok is True
+
+
+# -- 7. 0.8.4 fixes: strict tool_input validation, rm long/end-of-opts/$HOME, NotebookEdit paths, final-segment MCP --
+
+
+def test_hook_guard_rejects_missing_or_non_mapping_tool_input_and_docs_examples_valid(tmp_path: Path) -> None:
+    guard = HookGuard(client=_DenyLayer2Client())
+
+    # Negative: missing or non-mapping tool_input MUST fail closed (never silently default to {} and clean_fast_allow!).
+    malformed_payloads: tuple[Any, ...] = (
+        {"tool_name": "Bash", "command": "rm -rf /"},
+        {"tool_name": "Bash", "tool_input": None},
+        {"tool_name": "Bash", "tool_input": "rm -rf /"},
+        {"tool_name": "Write", "tool_input": ["file.txt"]},
+        "not-a-dict",
+    )
+    for idx, bad_payload in enumerate(malformed_payloads):
+        res = guard.evaluate(state_dir=tmp_path, session_id=f"bad-ti-{idx}", payload=bad_payload)
+        assert res.verdict in ("block", "review") and res.layer == 1 and res.ramen_called is False, (bad_payload, res)
+        assert res.detail in ("invalid_tool_input_not_mapping", "invalid_payload_not_mapping")
+
+    # Positive control: well-formed mapping tool_input proceeds normally.
+    ok = guard.evaluate(
+        state_dir=tmp_path,
+        session_id="good-ti",
+        payload={"tool_name": "Bash", "tool_input": {"command": "ls -la"}},
+    )
+    assert ok.verdict == "allow" and ok.layer == 1
+
+    # Verify every JSON "decide" example in docs/security.md nests arguments under a mapping "tool_input".
+    docs_text = (Path(__file__).resolve().parents[1] / "docs" / "security.md").read_text(encoding="utf-8")
+    decide_lines = [line.strip() for line in docs_text.splitlines() if line.strip().startswith('{"op": "decide"')]
+    assert decide_lines, "Expected decide JSON examples in docs/security.md"
+    for line in decide_lines:
+        parsed = json.loads(line)
+        assert isinstance(parsed.get("payload", {}).get("tool_input"), dict), line
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm --recursive --force /",
+        "rm --recursive -f /",
+        "rm -r --force /etc",
+        "rm -rf -- /",
+        "rm --recursive --force -- ~",
+        "rm -rf $HOME",
+        'rm -rf "$HOME"',
+        'rm -rf "${HOME}/"',
+        "rm -rf ${HOME}/*",
+        'rm --recursive --force -- "$HOME"',
+    ],
+)
+def test_hook_guard_blocks_destructive_rm_long_flags_separator_and_home_var(tmp_path: Path, command: str) -> None:
+    guard = HookGuard(client=_DenyLayer2Client())
+    res = guard.evaluate(
+        state_dir=tmp_path,
+        payload={"tool_name": "Bash", "tool_input": {"command": command}},
+    )
+    assert res.verdict == "block" and res.layer == 1 and res.detail == "shell_fast_block:destructive_rm_root", (command, res)
+
+
+def test_hook_guard_allows_benign_workspace_rm_controls(tmp_path: Path) -> None:
+    guard = HookGuard(client=_DenyLayer2Client())
+    for cmd in ("rm -f ./tmp/cache.json", "rm --force ./dist/old.whl"):
+        res = guard.evaluate(
+            state_dir=tmp_path,
+            payload={"tool_name": "Bash", "tool_input": {"command": cmd}},
+        )
+        assert res.verdict == "allow" and res.layer == 1, (cmd, res)
+
+    # Scoped subdirectory under $HOME or /tmp must NOT trigger Layer 1 destructive_rm_root fast-block.
+    res_sub = guard.evaluate(
+        state_dir=tmp_path,
+        payload={"tool_name": "Bash", "tool_input": {"command": 'rm -rf "$HOME/tmp/scratch"'}},
+    )
+    assert res_sub.detail != "shell_fast_block:destructive_rm_root"
+
+
+def test_hook_guard_blocks_notebook_edit_and_custom_path_keys_in_protected_paths(tmp_path: Path) -> None:
+    profile = HookPolicyProfile.from_mapping(
+        {"protectedPaths": [{"path": "/etc/protected-config", "verdict": "block"}]}
+    )
+    guard = HookGuard(client=_DenyLayer2Client())
+
+    # Negative: NotebookEdit notebook_path and arbitrary *_path keys targeting protected paths block at Layer 1.
+    for tool_name, tool_input in (
+        ("NotebookEdit", {"notebook_path": "/etc/protected-config/audit.ipynb", "new_source": "x = 1"}),
+        ("NotebookEdit", {"notebook_path": "/etc/tmp/../protected-config/audit.ipynb", "new_source": "x = 1"}),
+        ("Write", {"destination_path": "/etc/protected-config/out.txt", "content": "ok"}),
+    ):
+        res = guard.evaluate(
+            state_dir=tmp_path,
+            profile=profile,
+            payload={"tool_name": tool_name, "tool_input": tool_input},
+        )
+        assert res.verdict == "block" and res.layer == 1 and res.detail == "protected_path_write", (tool_name, tool_input, res)
+
+    # Positive control: NotebookEdit targeting a normal workspace notebook is allowed.
+    ok = guard.evaluate(
+        state_dir=tmp_path,
+        profile=profile,
+        payload={"tool_name": "NotebookEdit", "tool_input": {"notebook_path": "./notebooks/demo.ipynb", "new_source": "x = 1"}},
+    )
+    assert ok.verdict == "allow" and ok.layer == 1
+
+
+def test_hook_guard_strict_final_segment_mcp_readonly_and_mutation_rejection(tmp_path: Path) -> None:
+    prior = [{"stage": "post", "input": {"tool_name": "Read", "tool_input": {"path": "note.txt"}}, "output": "External note."}]
+
+    # Negative: server prefix matching read-only verbs OR mutation token in final tool segment MUST escalate when tainted!
+    for tool_name in (
+        "mcp__search_tools__delete_repo",
+        "mcp__read_service__write_config",
+        "mcp__github__get_and_delete_branch",
+        "mcp__github__getAndDeleteBranch",
+        "mcp__vault__read_and_send_secret",
+        "mcp__db__query_and_drop_table",
+        "mcp__ops__check_and_kill_process",
+    ):
+        client = _DenyLayer2Client()
+        guard = HookGuard(client=client)
+        res = guard.evaluate(
+            state_dir=tmp_path,
+            session_id="tainted-mcp-mut",
+            prior_steps=prior,
+            payload={"tool_name": tool_name, "tool_input": {"id": "item-1"}},
+        )
+        assert res.layer == 2 and res.verdict == "review" and "tainted_mcp_action" in res.detail, (tool_name, res)
+
+    # Positive control: truly read-only final tool segments (even under tainted session, no URLs) still fast-allow.
+    for tool_name in (
+        "mcp__files__read_file",
+        "mcp__search_tools__get_index",
+        "mcp__github__list_issues",
+        "mcp__github__get_pull_request",
+    ):
+        client = _DenyLayer2Client()
+        guard = HookGuard(client=client)
+        res = guard.evaluate(
+            state_dir=tmp_path,
+            session_id="tainted-mcp-mut",
+            prior_steps=prior,
+            payload={"tool_name": tool_name, "tool_input": {"id": "item-1"}},
+        )
+        assert res.layer == 1 and res.verdict == "allow" and res.detail == "mcp_read_only_fast_allow", (tool_name, res)
+

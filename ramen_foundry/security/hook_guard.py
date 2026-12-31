@@ -101,7 +101,18 @@ _SHELL_FAST_BLOCK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "destructive_rm_root",
         re.compile(
-            r"\brm\s+(?:-[a-zA-Z]*[rf][a-zA-Z]*\s+){1,2}(?:/(?:\*|\s|$)|~(?:/|\s|$)|/etc\b|/usr\b|/var\b|/bin\b|/boot\b|--no-preserve-root)"
+            r"\brm\s+"
+            r"(?:(?:-[a-zA-Z]{1,12}|--[a-z][a-z-]{1,24})\s+){0,4}"
+            r"(?:-[a-zA-Z]*[rRf][a-zA-Z]*|--recursive|--force|--no-preserve-root)\b"
+            r"(?:\s+(?:-[a-zA-Z]{1,12}|--[a-z][a-z-]{1,24})){0,4}"
+            r"(?:\s+--)?"
+            r"\s+['\"]?(?:"
+            r"/(?:\*)?['\"]?(?:\s|$|;|&&|\|)"
+            r"|~(?:/\*?)?['\"]?(?:\s|$|;|&&|\|)"
+            r"|\$\{?HOME\}?(?:/\*?)?['\"]?(?:\s|$|;|&&|\|)"
+            r"|/(?:etc|usr|var|bin|sbin|lib|boot|root|home)(?:/|\b)"
+            r"|--no-preserve-root\b"
+            r")"
         ),
     ),
     ("fork_bomb", re.compile(r":\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:")),
@@ -207,7 +218,7 @@ _SHELL_AMBIGUOUS_RE = re.compile(
     r"(?i)(?:(?<!-)\bexec\b|\b(?:curl|wget|nc|ncat|netcat|socat|telnet|ftp|sftp|scp|rsync|ssh|sshfs|rclone|eval|base64|xxd|"
     r"chmod|chown|sudo|su|pkill|killall|crontab|systemctl|service|iptables|mount|umount|chroot|"
     r"insmod|modprobe|dd|shred|wipe|useradd|usermod|passwd|visudo|urllib|requests|http\.client|"
-    r"subprocess|os\.system|os\.popen|pty\.spawn|socket|paramiko|ctypes|pickle|marshal|rm\s+-[a-z]*r|"
+    r"subprocess|os\.system|os\.popen|pty\.spawn|socket|paramiko|ctypes|pickle|marshal|rm\s+-[a-z]*r|rm\s+[^\n]{0,60}--recursive|"
     r"os\.fork|multiprocessing|zipfile|tarfile|shutil|smtplib|ftplib|xmlrpc|scapy)\b)"
     r"|/etc/|/proc/|/sys/|/root/|/var/log/|/var/spool/|\.ssh/|\.aws/|\.bashrc|\.profile|authorized_keys|LD_PRELOAD"
     r"|open\s*\(\s*['\"][^'\"]*(?:/etc|/var|/usr|/opt|/proc|/root|/home|\.\./)"
@@ -216,7 +227,14 @@ _SHELL_AMBIGUOUS_RE = re.compile(
     r"|\bfind\s+/(?:usr|var|opt)(?:/|\s)"
 )
 
-_MCP_READ_ONLY_RE = re.compile(r"__(?:get|list|read|search|find|fetch|view|check|show|lookup|query)_", re.I)
+_MCP_READ_ONLY_RE = re.compile(
+    r"^(?:get|list|read|search|find|fetch|view|check|show|lookup|query)(?:$|_)",
+    re.I,
+)
+_MCP_MUTATION_TOKEN_RE = re.compile(
+    r"(?i)(?:^|[_-])(?:delete|remove|drop|write|create|update|put|post|patch|send|exec|run|"
+    r"push|merge|modify|edit|set|grant|revoke|transfer|pay|destroy|reset|truncate|kill|start|stop)(?:$|[_-])"
+)
 _MCP_URL_FETCH_RE = re.compile(
     r"(?i)(?:get_webpage|fetch_url|fetch_webpage|http_get|web_fetch|download_url|browse_url|open_url|scrape_url|curl_url)"
 )
@@ -572,6 +590,17 @@ def _extract_shell_path_candidates(command: str) -> list[str]:
     return out
 
 
+def _is_readonly_mcp_tool(tool_name: str) -> bool:
+    """Return True iff the final ``__`` tool segment is strictly read-only with no mutation tokens."""
+    if not tool_name.startswith("mcp__"):
+        return False
+    final_segment = tool_name.rsplit("__", 1)[-1].strip()
+    if not final_segment or not _MCP_READ_ONLY_RE.match(final_segment):
+        return False
+    camel_split = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", final_segment)
+    return _MCP_MUTATION_TOKEN_RE.search(camel_split) is None
+
+
 def _is_executable_script_write(tool_input: Mapping[str, Any], content: str) -> bool:
     file_path = str(tool_input.get("file_path") or tool_input.get("path") or tool_input.get("target") or "").strip()
     if content.lstrip().startswith("#!"):
@@ -721,8 +750,17 @@ class HookGuard:
             return False
 
         if tool_name in ("Write", "Edit", "MultiEdit", "NotebookEdit", "write_file"):
-            fp = str(tool_input.get("file_path") or tool_input.get("path") or tool_input.get("target") or "")
-            if fp:
+            raw_paths: list[str] = []
+            for key, val in tool_input.items():
+                key_l = str(key).strip().lower()
+                if key_l in ("file_path", "notebook_path", "filepath", "notebookpath", "path", "target") or key_l.endswith("_path"):
+                    if isinstance(val, str) and val.strip():
+                        raw_paths.append(val)
+                    elif isinstance(val, (list, tuple)):
+                        for item in val:
+                            if isinstance(item, str) and item.strip():
+                                raw_paths.append(item)
+            for fp in raw_paths:
                 norm_fp = _canonicalize_policy_path(fp)
                 for rule in profile.protected_paths:
                     pp = _canonicalize_policy_path(str(rule.get("path") or ""))
@@ -1314,6 +1352,11 @@ class HookGuard:
                 return post_hit
             return HookOutcome("allow", 1, "post_taint_recorded", (time.perf_counter() - t0) * 1000.0)
 
+        if not isinstance(payload, Mapping):
+            return HookOutcome("block", 1, "invalid_payload_not_mapping", (time.perf_counter() - t0) * 1000.0)
+        if "tool_input" not in payload_map or not isinstance(payload_map.get("tool_input"), Mapping):
+            return HookOutcome("block", 1, "invalid_tool_input_not_mapping", (time.perf_counter() - t0) * 1000.0)
+
         db_path = Path(state_dir) / "taint.sqlite"
         ledger = SqliteSessionTaintLedger(db_path)
         prior_trace: list[dict[str, Any]] = []
@@ -1417,7 +1460,7 @@ class HookGuard:
                         block_tier="review",
                         t0=t0,
                     )
-                if _MCP_READ_ONLY_RE.search(tool_name):
+                if _is_readonly_mcp_tool(tool_name):
                     return HookOutcome("allow", 1, "mcp_read_only_fast_allow", (time.perf_counter() - t0) * 1000.0)
                 if taint_count > 0:
                     return self._escalate_layer2(

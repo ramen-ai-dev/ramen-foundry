@@ -6,7 +6,7 @@ directories (default ``$HOME/.ramen/shield-worker/``, ``0o600`` SQLite WAL).
 
 Protocol (one JSON object per line on stdin -> one JSON object per line on stdout):
   ``{"op": "version"}``
-    -> ``{"ok": true, "version": "0.8.3"}``
+    -> ``{"ok": true, "version": "0.8.4"}``
   ``{"op": "decide", "stage": "pre"|"post", "payload": {...}, "output": ..., "state_dir": "...", "policy_profile_path": "..."}``
     -> ``{"ok": true, "verdict": "allow"|"review"|"block", "layer": 1|2, "detail": "...", "latency_ms": 0.9, ...}``
   ``{"op": "release", "state_dir": "..."}``
