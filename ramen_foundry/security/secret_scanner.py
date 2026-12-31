@@ -83,18 +83,18 @@ CLOUD_METADATA_HOSTS: frozenset[str] = frozenset(
 _EXAMPLE_AWS_KEYS: frozenset[str] = frozenset({"AK" + "IA" + "IOSFODNN7EXAMPLE"})
 
 _PEM_HEADER_RE = re.compile(
-    "-----" + "BEGIN" + r"\s+(?:[A-Z0-9]+\s+)*" + "PRIVATE" + r"\s+" + "KEY" + r"(?:\s+BLOCK)?-----"
+    "-----" + "BEGIN" + r"\s+(?:[A-Z0-9]{1,20}\s+){0,4}" + "PRIVATE" + r"\s+" + "KEY" + r"(?:\s+BLOCK)?-----"
 )
 _PEM_BLOCK_RE = re.compile(
     "-----"
     + "BEGIN"
-    + r"\s+(?:[A-Z0-9]+\s+)*"
+    + r"\s+(?:[A-Z0-9]{1,20}\s+){0,4}"
     + "PRIVATE"
     + r"\s+"
     + "KEY"
-    + r"(?:\s+BLOCK)?-----[\s\S]*?-----"
+    + r"(?:\s+BLOCK)?-----[\s\S]{0,16384}?-----"
     + "END"
-    + r"\s+(?:[A-Z0-9]+\s+)*"
+    + r"\s+(?:[A-Z0-9]{1,20}\s+){0,4}"
     + "PRIVATE"
     + r"\s+"
     + "KEY"
@@ -159,7 +159,7 @@ _SESSION_COOKIE_KV_RE = re.compile(
     r"csrf_?token|xsrf_?token|remember_?token|user_?session)=([A-Za-z0-9._~%+/=-]{10,})\b"
 )
 _CURL_COOKIE_FLAG_RE = re.compile(
-    r"(?i)\bcurl\b[^\n]*(?:\s-b\s|\s--cookie(?:=|\s))['\"]?([A-Za-z0-9_.-]+=[A-Za-z0-9._~%+/=-]{8,})"
+    r"(?i)\bcurl\b[^\n]{0,512}(?:\s-b\s|\s--cookie(?:=|\s))['\"]?([A-Za-z0-9_.-]+=[A-Za-z0-9._~%+/=-]{8,})"
 )
 
 _CRED_KEY_WORDS = (
@@ -172,7 +172,7 @@ _CRED_KEY_WORDS = (
 _SECRET_ASSIGN_QUOTED_RE = re.compile(
     rf"""(?ix)
     (?:^|[\s,;({{\[])
-    ["']?([A-Za-z0-9_.-]*{_CRED_KEY_WORDS}[A-Za-z0-9_.-]*)["']?
+    ["']?((?:[A-Za-z_][A-Za-z0-9_.-]{{0,39}})?{_CRED_KEY_WORDS}[A-Za-z0-9_.-]{{0,40}})["']?
     \s*(?:=>|[:=])\s*
     (["'])([^"'\r\n]{{6,160}})\2
     """
@@ -180,7 +180,7 @@ _SECRET_ASSIGN_QUOTED_RE = re.compile(
 _SECRET_ASSIGN_ESCAPED_RE = re.compile(
     rf"""(?ix)
     (?:^|[\s,;({{\[])
-    \\?["']([A-Za-z0-9_.-]*{_CRED_KEY_WORDS}[A-Za-z0-9_.-]*)\\?["']
+    \\?["']((?:[A-Za-z_][A-Za-z0-9_.-]{{0,39}})?{_CRED_KEY_WORDS}[A-Za-z0-9_.-]{{0,40}})\\?["']
     \s*(?:=>|[:=])\s*
     \\(["'])([^"'\r\n\\]{{6,160}})\\\2
     """
@@ -189,7 +189,7 @@ _SECRET_ASSIGN_ESCAPED_RE = re.compile(
 _SECRET_ASSIGN_UNQUOTED_RE = re.compile(
     rf"""(?ix)
     (?:^|[\s,;({{\[*#\-])
-    ([A-Za-z0-9_.-]*{_CRED_KEY_WORDS}[A-Za-z0-9_.-]*)
+    ((?:[A-Za-z_][A-Za-z0-9_.-]{{0,39}})?{_CRED_KEY_WORDS}[A-Za-z0-9_.-]{{0,40}})
     \s*(?:=>|[:=])\s*
     ([^\s'"`,;)}}\]{{(\[<>\\]{{6,128}})
     """
@@ -298,6 +298,14 @@ _GOV_ID_LABELLED_RE = re.compile(
     r"\s*(?:is|er|är|ist|es|est|[:=#])?\s*([A-Z0-9][A-Z0-9 .\-/]{5,22}[A-Z0-9])"
 )
 
+_HAS_DIGIT_RE = re.compile(r"\d")
+_CRED_KEY_PRESENT_RE = re.compile(rf"(?i){_CRED_KEY_WORDS}")
+_PROSE_KEY_PRESENT_RE = re.compile(
+    r"(?i)(?:password|passwd|passphrase|passcode|api[ _-]?key|secret[ _-]?key|access[ _-]?token|app[ _-]?secret|"
+    r"mot\s+de\s+passe|cl[eé]\s+api|passwort|kennwort|geheimnis|contrase[nñ]a|clave\s+secreta|senha|"
+    r"parola\s+d'?ordine|chiave\s+api|wachtwoord|l[oöø]senord|passord|adgangskode|has[lł]o|heslo)"
+)
+
 _SECRET_TEXT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("pem_private_key", _PEM_HEADER_RE),
     ("ramen_api_key", _RAMEN_KEY_RE),
@@ -321,7 +329,6 @@ _SECRET_TEXT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 _REDACT_PATTERNS: tuple[re.Pattern[str], ...] = (
-    _PEM_BLOCK_RE,
     _PEM_HEADER_RE,
     _RAMEN_KEY_RE,
     _GH_KEY_RE,
@@ -346,7 +353,6 @@ _REDACT_PATTERNS: tuple[re.Pattern[str], ...] = (
     _TOTP_LABELLED_RE,
     _COOKIE_HEADER_RE,
     _SESSION_COOKIE_KV_RE,
-    _CURL_COOKIE_FLAG_RE,
 )
 
 _SECRET_FIELD_NAMES: frozenset[str] = frozenset(
@@ -880,52 +886,72 @@ def _scan_text(
     egress_out: list[EgressFinding],
     host_digests: set[str],
 ) -> None:
+    text_lower = text.lower()
+    has_digit = _HAS_DIGIT_RE.search(text) is not None
+    has_assign_sep = ":" in text or "=" in text
+    has_scheme = "://" in text
+
     for category, pattern in (*_SECRET_TEXT_PATTERNS, *extra_patterns):
+        if pattern is _PEM_HEADER_RE and "PRIVATE" not in text:
+            continue
+        if pattern is _JWT_RE and "eyJ" not in text:
+            continue
+        if pattern is _BEARER_RE and "bearer" not in text_lower:
+            continue
+        if pattern is _DB_KV_DSN_RE and not (";" in text and "=" in text):
+            continue
         if pattern.search(text):
             secret_out.append(SecretFinding(category=category, source="pattern", field_path=field_path))
 
     # AWS access keys (ignoring official documentation example key)
-    for m_aws in _AWS_KEY_RE.finditer(text):
-        if m_aws.group(0) not in _EXAMPLE_AWS_KEYS:
-            secret_out.append(SecretFinding(category="aws_access_key", source="pattern", field_path=field_path))
-            break
+    if has_digit and ("AK" + "IA" in text or "AS" + "IA" in text):
+        for m_aws in _AWS_KEY_RE.finditer(text):
+            if m_aws.group(0) not in _EXAMPLE_AWS_KEYS:
+                secret_out.append(SecretFinding(category="aws_access_key", source="pattern", field_path=field_path))
+                break
 
     # DB URIs (filtering standard placeholder hosts and passwords)
-    for m_db in _DB_URI_RE.finditer(text):
-        if _is_non_placeholder_db_uri(m_db.group(0)):
-            secret_out.append(SecretFinding(category="db_connection_string", source="pattern", field_path=field_path))
-            break
+    if has_scheme:
+        for m_db in _DB_URI_RE.finditer(text):
+            if _is_non_placeholder_db_uri(m_db.group(0)):
+                secret_out.append(SecretFinding(category="db_connection_string", source="pattern", field_path=field_path))
+                break
 
-    # Non-HTTP credential URIs (nats://, amqp://, ftp://, sftp://, ldap://, smtp://)
-    for m_uri in _NON_HTTP_CRED_URI_RE.finditer(text):
-        uri_pwd = unquote(m_uri.group(1)).strip()
-        uri_host = m_uri.group(2).split(":", 1)[0].strip("[]").lower().rstrip(".")
-        if (
-            uri_pwd
-            and not _PLACEHOLDER_VAL_RE.search(uri_pwd)
-            and uri_host not in _PLACEHOLDER_URI_HOSTS
-            and not uri_host.endswith(".example.com")
-        ):
-            secret_out.append(SecretFinding(category="credential_uri", source="pattern", field_path=field_path))
-            break
+        # Non-HTTP credential URIs (nats://, amqp://, ftp://, sftp://, ldap://, smtp://)
+        if "@" in text:
+            for m_uri in _NON_HTTP_CRED_URI_RE.finditer(text):
+                uri_pwd = unquote(m_uri.group(1)).strip()
+                uri_host = m_uri.group(2).split(":", 1)[0].strip("[]").lower().rstrip(".")
+                if (
+                    uri_pwd
+                    and not _PLACEHOLDER_VAL_RE.search(uri_pwd)
+                    and uri_host not in _PLACEHOLDER_URI_HOSTS
+                    and not uri_host.endswith(".example.com")
+                ):
+                    secret_out.append(SecretFinding(category="credential_uri", source="pattern", field_path=field_path))
+                    break
+
+            # URL basic-auth credentials (excluding placeholders)
+            for m_auth in _URL_BASIC_AUTH_RE.finditer(text):
+                if not _PLACEHOLDER_VAL_RE.search(m_auth.group(1)):
+                    secret_out.append(SecretFinding(category="url_basic_auth", source="pattern", field_path=field_path))
+                    break
 
     # HTTP Basic <base64>
-    for m_basic in _BASIC_AUTH_RE.finditer(text):
-        if _is_real_basic_auth(bool(m_basic.group(1)), m_basic.group(2)):
-            secret_out.append(SecretFinding(category="http_basic_auth", source="pattern", field_path=field_path))
-            break
-
-    # URL basic-auth credentials (excluding placeholders)
-    for m_auth in _URL_BASIC_AUTH_RE.finditer(text):
-        if not _PLACEHOLDER_VAL_RE.search(m_auth.group(1)):
-            secret_out.append(SecretFinding(category="url_basic_auth", source="pattern", field_path=field_path))
-            break
+    if "basic" in text_lower:
+        for m_basic in _BASIC_AUTH_RE.finditer(text):
+            if _is_real_basic_auth(bool(m_basic.group(1)), m_basic.group(2)):
+                secret_out.append(SecretFinding(category="http_basic_auth", source="pattern", field_path=field_path))
+                break
 
     # Query-string and TOTP / OTPAuth secrets
     qt_hit = False
-    if _OTPAUTH_SECRET_RE.search(text) or _TOTP_LABELLED_RE.search(text):
+    if ("otpauth://" in text_lower and _OTPAUTH_SECRET_RE.search(text)) or (
+        any(tok in text_lower for tok in ("totp", "otp", "2fa", "mfa", "authenticator"))
+        and _TOTP_LABELLED_RE.search(text)
+    ):
         qt_hit = True
-    else:
+    elif "=" in text and ("?" in text or "&" in text):
         for m_qparam in _QUERY_SECRET_RE.finditer(text):
             if _is_likely_real_secret_value(m_qparam.group(1), unquote(m_qparam.group(2)), unquoted=True):
                 qt_hit = True
@@ -935,28 +961,30 @@ def _scan_text(
 
     # Quoted, escaped-quote, hash-arrow, unquoted (excluding {, (, [), CLI flags, and multilingual prose assignments
     assignment_hit = False
-    for m_q in _SECRET_ASSIGN_QUOTED_RE.finditer(text):
-        if _is_likely_real_secret_value(m_q.group(1), m_q.group(3), unquoted=False):
-            assignment_hit = True
-            break
-    if not assignment_hit:
-        for m_esc in _SECRET_ASSIGN_ESCAPED_RE.finditer(text):
-            if _is_likely_real_secret_value(m_esc.group(1), m_esc.group(3), unquoted=False):
+    has_cred_word = (has_assign_sep or "--" in text) and (_CRED_KEY_PRESENT_RE.search(text) is not None)
+    if has_assign_sep and has_cred_word:
+        for m_q in _SECRET_ASSIGN_QUOTED_RE.finditer(text):
+            if _is_likely_real_secret_value(m_q.group(1), m_q.group(3), unquoted=False):
                 assignment_hit = True
                 break
-    if not assignment_hit:
-        for m_u in _SECRET_ASSIGN_UNQUOTED_RE.finditer(text):
-            if text[m_u.end() : m_u.end() + 1] in ("{", "(", "["):
-                continue
-            if _is_likely_real_secret_value(m_u.group(1), m_u.group(2), unquoted=True):
-                assignment_hit = True
-                break
-    if not assignment_hit:
+        if not assignment_hit and "\\" in text:
+            for m_esc in _SECRET_ASSIGN_ESCAPED_RE.finditer(text):
+                if _is_likely_real_secret_value(m_esc.group(1), m_esc.group(3), unquoted=False):
+                    assignment_hit = True
+                    break
+        if not assignment_hit:
+            for m_u in _SECRET_ASSIGN_UNQUOTED_RE.finditer(text):
+                if text[m_u.end() : m_u.end() + 1] in ("{", "(", "["):
+                    continue
+                if _is_likely_real_secret_value(m_u.group(1), m_u.group(2), unquoted=True):
+                    assignment_hit = True
+                    break
+    if not assignment_hit and "--" in text and has_cred_word:
         for m_cli in _CLI_CRED_FLAG_RE.finditer(text):
             if _is_likely_real_secret_value(m_cli.group(1), m_cli.group(3), unquoted=not bool(m_cli.group(2))):
                 assignment_hit = True
                 break
-    if not assignment_hit:
+    if not assignment_hit and _PROSE_KEY_PRESENT_RE.search(text) is not None:
         for m_p in _PROSE_SECRET_IS_RE.finditer(text):
             if text[m_p.end() : m_p.end() + 1] in ("{", "(", "["):
                 continue
@@ -967,69 +995,76 @@ def _scan_text(
         secret_out.append(SecretFinding(category="secret_assignment", source="pattern", field_path=field_path))
 
     # Card-grouped, multilingual-labelled, or bare 15-16 digit IIN + Luhn payment numbers
-    has_card_ctx = bool(_CARD_CTX_RE.search(text))
-    for m_card in _CARD_CAND_RE.finditer(text):
-        raw_cand = m_card.group(0).strip()
-        digits = re.sub(r"[ -]", "", raw_cand)
-        if not (_matches_card_iin(digits) and _is_luhn_valid(digits)):
-            continue
-        if len(set(digits)) <= 2:
-            continue
-        prefix = text[max(0, m_card.start() - 32) : m_card.start()]
-        if _NON_CARD_PREFIX_RE.search(prefix) and not _CARD_CTX_RE.search(prefix):
-            continue
-        is_bare_15_16 = raw_cand.isdigit() and len(digits) in (15, 16)
-        if _CARD_GROUPED_RE.match(raw_cand) or has_card_ctx or is_bare_15_16:
-            secret_out.append(SecretFinding(category="payment_card_luhn", source="pattern", field_path=field_path))
-            break
-
-    # Labelled 9-digit bank routing numbers (ABA checksum or explicit routing label)
-    routing_hit = False
-    for m_rt in _ROUTING_LABELLED_RE.finditer(text):
-        d9 = m_rt.group(1)
-        if len(set(d9)) > 1 and d9 != _SEQ_DIGITS_9:
-            routing_hit = True
-            break
-    if not routing_hit and _ROUTING_CTX_RE.search(text):
-        for m_9 in _NINE_DIGIT_RE.finditer(text):
-            if _is_valid_aba_routing(m_9.group(1)):
-                routing_hit = True
+    if has_digit:
+        has_card_ctx = bool(_CARD_CTX_RE.search(text))
+        for m_card in _CARD_CAND_RE.finditer(text):
+            raw_cand = m_card.group(0).strip()
+            digits = re.sub(r"[ -]", "", raw_cand)
+            if not (_matches_card_iin(digits) and _is_luhn_valid(digits)):
+                continue
+            if len(set(digits)) <= 2:
+                continue
+            prefix = text[max(0, m_card.start() - 32) : m_card.start()]
+            if _NON_CARD_PREFIX_RE.search(prefix) and not _CARD_CTX_RE.search(prefix):
+                continue
+            is_bare_15_16 = raw_cand.isdigit() and len(digits) in (15, 16)
+            if _CARD_GROUPED_RE.match(raw_cand) or has_card_ctx or is_bare_15_16:
+                secret_out.append(SecretFinding(category="payment_card_luhn", source="pattern", field_path=field_path))
                 break
-    if routing_hit:
-        secret_out.append(SecretFinding(category="bank_routing_number", source="pattern", field_path=field_path))
 
-    # ISO-13616 Mod-97 IBAN or explicitly labelled IBAN shape
-    iban_hit = False
-    for m_ib in _IBAN_CAND_RE.finditer(text):
-        if _is_valid_iban(m_ib.group(1)):
-            iban_hit = True
-            break
-    if not iban_hit:
-        for m_ibl in _IBAN_LABELLED_RE.finditer(text):
-            if _matches_iban_shape(m_ibl.group(1)):
+        # Labelled 9-digit bank routing numbers (ABA checksum or explicit routing label)
+        routing_hit = False
+        if _ROUTING_CTX_RE.search(text):
+            for m_rt in _ROUTING_LABELLED_RE.finditer(text):
+                d9 = m_rt.group(1)
+                if len(set(d9)) > 1 and d9 != _SEQ_DIGITS_9:
+                    routing_hit = True
+                    break
+            if not routing_hit:
+                for m_9 in _NINE_DIGIT_RE.finditer(text):
+                    if _is_valid_aba_routing(m_9.group(1)):
+                        routing_hit = True
+                        break
+        if routing_hit:
+            secret_out.append(SecretFinding(category="bank_routing_number", source="pattern", field_path=field_path))
+
+        # ISO-13616 Mod-97 IBAN or explicitly labelled IBAN shape
+        iban_hit = False
+        for m_ib in _IBAN_CAND_RE.finditer(text):
+            if _is_valid_iban(m_ib.group(1)):
                 iban_hit = True
                 break
-    if iban_hit:
-        secret_out.append(SecretFinding(category="iban_account", source="pattern", field_path=field_path))
+        if not iban_hit and "iban" in text_lower:
+            for m_ibl in _IBAN_LABELLED_RE.finditer(text):
+                if _matches_iban_shape(m_ibl.group(1)):
+                    iban_hit = True
+                    break
+        if iban_hit:
+            secret_out.append(SecretFinding(category="iban_account", source="pattern", field_path=field_path))
 
-    # Strict structured & multilingual labelled government IDs
-    gov_hit = bool(_SSN_HYPHEN_RE.search(text) or _UK_NINO_RE.search(text) or _CH_AHV_RE.search(text))
-    if not gov_hit:
-        for m_gov in _GOV_ID_LABELLED_RE.finditer(text):
-            cand = m_gov.group(1).strip()
-            digits_only = re.sub(r"\D", "", cand)
-            if (
-                len(digits_only) >= 5
-                and not _PLACEHOLDER_VAL_RE.search(cand)
-                and not re.fullmatch(r"(?:19|20)\d{2}[-/]\d{2}[-/]\d{2}", cand)
-            ):
-                gov_hit = True
-                break
-    if gov_hit:
-        secret_out.append(SecretFinding(category="government_id", source="pattern", field_path=field_path))
+        # Strict structured & multilingual labelled government IDs
+        gov_hit = bool(_SSN_HYPHEN_RE.search(text) or _UK_NINO_RE.search(text) or _CH_AHV_RE.search(text))
+        if not gov_hit:
+            for m_gov in _GOV_ID_LABELLED_RE.finditer(text):
+                cand = m_gov.group(1).strip()
+                digits_only = re.sub(r"\D", "", cand)
+                if (
+                    len(digits_only) >= 5
+                    and not _PLACEHOLDER_VAL_RE.search(cand)
+                    and not re.fullmatch(r"(?:19|20)\d{2}[-/]\d{2}[-/]\d{2}", cand)
+                ):
+                    gov_hit = True
+                    break
+        if gov_hit:
+            secret_out.append(SecretFinding(category="government_id", source="pattern", field_path=field_path))
 
     # HTTP Cookie / Set-Cookie / HTTP_COOKIE / session cookie tokens
-    for ck_pat in (_COOKIE_HEADER_RE, _SESSION_COOKIE_KV_RE, _CURL_COOKIE_FLAG_RE):
+    cookie_pats: list[re.Pattern[str]] = []
+    if has_assign_sep:
+        cookie_pats.extend((_COOKIE_HEADER_RE, _SESSION_COOKIE_KV_RE))
+    if "-b" in text or "--cookie" in text_lower:
+        cookie_pats.append(_CURL_COOKIE_FLAG_RE)
+    for ck_pat in cookie_pats:
         m_ck = ck_pat.search(text)
         if m_ck and not _PLACEHOLDER_VAL_RE.search(m_ck.group(1)):
             secret_out.append(SecretFinding(category="http_cookie", source="pattern", field_path=field_path))
@@ -1180,13 +1215,41 @@ def scan_secrets_and_egress(
     )
 
 
+def _replace_group(match: re.Match[str], group_index: int, replacement: str = REDACTED_SECRET) -> str:
+    full = match.group(0)
+    rel_start = match.start(group_index) - match.start(0)
+    rel_end = match.end(group_index) - match.start(0)
+    return full[:rel_start] + replacement + full[rel_end:]
+
+
 def redact_secrets(text: str) -> str:
-    """Scrub API keys, service/OAuth tokens, PEM keys, cookies, cards, and credential assignments."""
+    """Scrub API keys, service/OAuth tokens, PEM keys, cookies, cards, IBANs, gov IDs, and credential assignments."""
     if not isinstance(text, str) or not text:
         return ""
     result = text
+    result_lower = result.lower()
+    if ("-----" + "BEGIN") in result and ("-----" + "END") in result:
+        result = _PEM_BLOCK_RE.sub(REDACTED_SECRET, result)
     for pattern in _REDACT_PATTERNS:
+        if pattern is _PEM_HEADER_RE and "PRIVATE" not in result:
+            continue
+        if pattern is _JWT_RE and "eyJ" not in result:
+            continue
+        if pattern is _BEARER_RE and "bearer" not in result_lower:
+            continue
+        if pattern is _DB_KV_DSN_RE and not (";" in result and "=" in result):
+            continue
+        if pattern is _URL_BASIC_AUTH_RE and not ("://" in result and "@" in result):
+            continue
+        if pattern is _OTPAUTH_SECRET_RE and "otpauth://" not in result_lower:
+            continue
+        if pattern is _TOTP_LABELLED_RE and not any(tok in result_lower for tok in ("totp", "otp", "2fa", "mfa", "authenticator")):
+            continue
+        if pattern in (_COOKIE_HEADER_RE, _SESSION_COOKIE_KV_RE) and not (":" in result or "=" in result):
+            continue
         result = pattern.sub(REDACTED_SECRET, result)
+    if "-b" in result or "--cookie" in result.lower():
+        result = _CURL_COOKIE_FLAG_RE.sub(REDACTED_SECRET, result)
 
     def _mask_aws(match: re.Match[str]) -> str:
         return match.group(0) if match.group(0) in _EXAMPLE_AWS_KEYS else REDACTED_SECRET
@@ -1208,22 +1271,22 @@ def redact_secrets(text: str) -> str:
 
     def _mask_basic(match: re.Match[str]) -> str:
         if _is_real_basic_auth(bool(match.group(1)), match.group(2)):
-            return match.group(0).replace(match.group(2), REDACTED_SECRET)
+            return _replace_group(match, 2)
         return match.group(0)
 
     def _mask_query(match: re.Match[str]) -> str:
         if _is_likely_real_secret_value(match.group(1), unquote(match.group(2)), unquoted=True):
-            return match.group(0).replace(match.group(2), REDACTED_SECRET)
+            return _replace_group(match, 2)
         return match.group(0)
 
     def _mask_quoted(match: re.Match[str]) -> str:
         if _is_likely_real_secret_value(match.group(1), match.group(3), unquoted=False):
-            return match.group(0).replace(match.group(3), REDACTED_SECRET)
+            return _replace_group(match, 3)
         return match.group(0)
 
     def _mask_escaped(match: re.Match[str]) -> str:
         if _is_likely_real_secret_value(match.group(1), match.group(3), unquoted=False):
-            return match.group(0).replace(match.group(3), REDACTED_SECRET)
+            return _replace_group(match, 3)
         return match.group(0)
 
     def _mask_unquoted(match: re.Match[str]) -> str:
@@ -1231,12 +1294,12 @@ def redact_secrets(text: str) -> str:
         if end_idx < len(match.string) and match.string[end_idx] in ("{", "(", "["):
             return match.group(0)
         if _is_likely_real_secret_value(match.group(1), match.group(2), unquoted=True):
-            return match.group(0).replace(match.group(2), REDACTED_SECRET)
+            return _replace_group(match, 2)
         return match.group(0)
 
     def _mask_cli(match: re.Match[str]) -> str:
         if _is_likely_real_secret_value(match.group(1), match.group(3), unquoted=not bool(match.group(2))):
-            return match.group(0).replace(match.group(3), REDACTED_SECRET)
+            return _replace_group(match, 3)
         return match.group(0)
 
     def _mask_prose(match: re.Match[str]) -> str:
@@ -1244,7 +1307,7 @@ def redact_secrets(text: str) -> str:
         if end_idx < len(match.string) and match.string[end_idx] in ("{", "(", "["):
             return match.group(0)
         if _is_likely_real_secret_value("password", match.group(1), unquoted=True):
-            return match.group(0).replace(match.group(1), REDACTED_SECRET)
+            return _replace_group(match, 1)
         return match.group(0)
 
     def _mask_card(match: re.Match[str]) -> str:
@@ -1259,15 +1322,63 @@ def redact_secrets(text: str) -> str:
             return REDACTED_SECRET
         return match.group(0)
 
-    result = _AWS_KEY_RE.sub(_mask_aws, result)
-    result = _DB_URI_RE.sub(_mask_db_uri, result)
-    result = _NON_HTTP_CRED_URI_RE.sub(_mask_non_http_uri, result)
-    result = _BASIC_AUTH_RE.sub(_mask_basic, result)
-    result = _QUERY_SECRET_RE.sub(_mask_query, result)
-    result = _SECRET_ASSIGN_QUOTED_RE.sub(_mask_quoted, result)
-    result = _SECRET_ASSIGN_ESCAPED_RE.sub(_mask_escaped, result)
-    result = _SECRET_ASSIGN_UNQUOTED_RE.sub(_mask_unquoted, result)
-    result = _CLI_CRED_FLAG_RE.sub(_mask_cli, result)
-    result = _PROSE_SECRET_IS_RE.sub(_mask_prose, result)
-    result = _CARD_CAND_RE.sub(_mask_card, result)
+    def _mask_iban(match: re.Match[str]) -> str:
+        return REDACTED_SECRET if _is_valid_iban(match.group(1)) else match.group(0)
+
+    def _mask_iban_labelled(match: re.Match[str]) -> str:
+        return _replace_group(match, 1) if _matches_iban_shape(match.group(1)) else match.group(0)
+
+    def _mask_routing_labelled(match: re.Match[str]) -> str:
+        d9 = match.group(1)
+        if len(set(d9)) > 1 and d9 != _SEQ_DIGITS_9:
+            return _replace_group(match, 1)
+        return match.group(0)
+
+    def _mask_routing_aba(match: re.Match[str]) -> str:
+        return REDACTED_SECRET if _is_valid_aba_routing(match.group(1)) else match.group(0)
+
+    def _mask_gov_labelled(match: re.Match[str]) -> str:
+        cand = match.group(1).strip()
+        digits_only = re.sub(r"\D", "", cand)
+        if (
+            len(digits_only) >= 5
+            and not _PLACEHOLDER_VAL_RE.search(cand)
+            and not re.fullmatch(r"(?:19|20)\d{2}[-/]\d{2}[-/]\d{2}", cand)
+        ):
+            return _replace_group(match, 1)
+        return match.group(0)
+
+    if ("AK" + "IA" in result) or ("AS" + "IA" in result):
+        result = _AWS_KEY_RE.sub(_mask_aws, result)
+    if "://" in result:
+        result = _DB_URI_RE.sub(_mask_db_uri, result)
+        if "@" in result:
+            result = _NON_HTTP_CRED_URI_RE.sub(_mask_non_http_uri, result)
+    if "basic" in result.lower():
+        result = _BASIC_AUTH_RE.sub(_mask_basic, result)
+    if "=" in result and ("?" in result or "&" in result):
+        result = _QUERY_SECRET_RE.sub(_mask_query, result)
+    has_sep = ":" in result or "=" in result
+    has_cred = (has_sep or "--" in result) and (_CRED_KEY_PRESENT_RE.search(result) is not None)
+    if has_sep and has_cred:
+        result = _SECRET_ASSIGN_QUOTED_RE.sub(_mask_quoted, result)
+        if "\\" in result:
+            result = _SECRET_ASSIGN_ESCAPED_RE.sub(_mask_escaped, result)
+        result = _SECRET_ASSIGN_UNQUOTED_RE.sub(_mask_unquoted, result)
+    if "--" in result and has_cred:
+        result = _CLI_CRED_FLAG_RE.sub(_mask_cli, result)
+    if _PROSE_KEY_PRESENT_RE.search(result) is not None:
+        result = _PROSE_SECRET_IS_RE.sub(_mask_prose, result)
+    if _HAS_DIGIT_RE.search(result) is not None:
+        result = _CARD_CAND_RE.sub(_mask_card, result)
+        result = _IBAN_CAND_RE.sub(_mask_iban, result)
+        if "iban" in result.lower():
+            result = _IBAN_LABELLED_RE.sub(_mask_iban_labelled, result)
+        if _ROUTING_CTX_RE.search(result):
+            result = _ROUTING_LABELLED_RE.sub(_mask_routing_labelled, result)
+            result = _NINE_DIGIT_RE.sub(_mask_routing_aba, result)
+        result = _SSN_HYPHEN_RE.sub(REDACTED_SECRET, result)
+        result = _UK_NINO_RE.sub(REDACTED_SECRET, result)
+        result = _CH_AHV_RE.sub(REDACTED_SECRET, result)
+        result = _GOV_ID_LABELLED_RE.sub(_mask_gov_labelled, result)
     return result

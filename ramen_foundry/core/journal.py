@@ -37,6 +37,7 @@ SCHEMA = "ramen-foundry.fintech-journal/1"
 GENESIS_HASH = hashlib.sha256(SCHEMA.encode("utf-8")).hexdigest()
 RESERVED_FIELDS = frozenset({"schema", "seq", "ts", "prev_hash", "entry_hash"})
 _TAIL_BLOCK = 8192
+_O_BINARY = getattr(os, "O_BINARY", 0)
 
 
 class JournalError(RuntimeError):
@@ -120,7 +121,7 @@ class JsonlDecisionJournal:
         self._lock = threading.Lock()
         try:
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            os.close(os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600))
+            os.close(os.open(self.path, os.O_RDWR | os.O_CREAT | _O_BINARY, 0o600))
             with contextlib.suppress(OSError):
                 os.chmod(self.path, 0o600)
         except OSError as error:
@@ -129,7 +130,7 @@ class JsonlDecisionJournal:
     def append(self, fields: Mapping[str, Any]) -> dict[str, Any]:
         try:
             with self._lock:
-                descriptor = os.open(self.path, os.O_RDWR | os.O_APPEND)
+                descriptor = os.open(self.path, os.O_RDWR | os.O_APPEND | _O_BINARY)
                 try:
                     if fcntl is not None:
                         fcntl.flock(descriptor, fcntl.LOCK_EX)
@@ -152,7 +153,7 @@ class JsonlDecisionJournal:
 
     def head(self) -> tuple[int, str]:
         try:
-            descriptor = os.open(self.path, os.O_RDONLY)
+            descriptor = os.open(self.path, os.O_RDONLY | _O_BINARY)
         except OSError as error:
             raise JournalError(f"could not read the journal: {type(error).__name__}: {error}") from None
         try:

@@ -104,19 +104,37 @@ def hydrate_session_action(
         allowed_wildcard_digests=wild_digests,
     )
 
+    is_egress_tool = request.tool_name in EGRESS_TOOLS
     explicit_target_host = normalize_host(request.target_host) if request.target_host is not None else None
-    target_host = explicit_target_host or (normalize_host(request.target) if request.target is not None else None)
+    derived_target_host = (
+        normalize_host(request.target)
+        if request.target is not None and (is_egress_tool or "://" in request.target or "@" in request.target)
+        else None
+    )
+    target_host = explicit_target_host or derived_target_host
     all_host_digests = set(scan.extracted_host_digests)
     if target_host is not None:
         all_host_digests.add(digest(target_host))
 
+    authorized_hosts = snapshot.authorized_target_digests | snapshot.authorized_host_digests
+    tainted_hosts_present = all_host_digests & snapshot.tainted_host_digests
+    extra_unauthorized_host = bool(all_host_digests - authorized_hosts)
+    extra_unauthorized_tainted_host = bool(tainted_hosts_present - authorized_hosts)
+
     user_authorized = (
-        (target_digest is not None and target_digest in snapshot.authorized_target_digests)
-        or (bool(all_host_digests) and all_host_digests.issubset(snapshot.authorized_target_digests))
+        not extra_unauthorized_tainted_host
+        and (
+            (
+                target_digest is not None
+                and target_digest in snapshot.authorized_target_digests
+                and not extra_unauthorized_host
+            )
+            or (bool(all_host_digests) and all_host_digests.issubset(snapshot.authorized_target_digests))
+        )
     )
     matches_tainted = (
         (target_digest is not None and target_digest in snapshot.tainted_target_digests)
-        or bool(all_host_digests & snapshot.tainted_host_digests)
+        or bool(tainted_hosts_present)
     )
 
     if user_authorized:
@@ -168,7 +186,6 @@ def hydrate_session_action(
         )
 
     # Layer 1 Check 2: outbound egress allowlist (fail closed whenever an outbound host is targeted)
-    is_egress_tool = request.tool_name in EGRESS_TOOLS
     explicit_host_untrusted = (
         request.target_host is not None
         and (
@@ -180,8 +197,16 @@ def hydrate_session_action(
             )
         )
     )
+    derived_host_untrusted = (
+        derived_target_host is not None
+        and not is_host_allowlisted(
+            derived_target_host,
+            exact_digests=exact_digests,
+            wildcard_digests=wild_digests,
+        )
+    )
     egress_missing_host = is_egress_tool and not all_host_digests
-    if scan.has_untrusted_egress or explicit_host_untrusted or egress_missing_host:
+    if scan.has_untrusted_egress or explicit_host_untrusted or derived_host_untrusted or egress_missing_host:
         return SessionHydrated(
             evidence=None,
             hold=Hold(

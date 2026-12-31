@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from ..core.scrub import REDACTED, scrub
+from ..security.secret_scanner import redact_secrets
 from .checkpoint import SqliteCheckpointStore
 from .contracts import (
     DomainModule,
@@ -34,7 +35,7 @@ _PII_RE = re.compile(
 
 
 def _scrub_summary(text: str, limit: int = 180) -> str:
-    return " ".join(_PII_RE.sub(REDACTED, scrub(text)).split())[:limit]
+    return " ".join(_PII_RE.sub(REDACTED, redact_secrets(scrub(text))).split())[:limit]
 
 
 def _validate_schema(action: ProposedAction, spec: ToolSpec | None) -> str | None:
@@ -178,8 +179,13 @@ class BrainHarness:
                         )
                         continue
 
-                    if self.checkpoints is not None and self.checkpoints.has_executed(run_id, action.action_hash):
-                        prior_cp = self.checkpoints.get_checkpoint(run_id, action.action_hash)
+                    action_hash_clean = (
+                        action.action_hash
+                        if isinstance(action.action_hash, str) and action.action_hash.strip()
+                        else ""
+                    )
+                    if self.checkpoints is not None and action_hash_clean and self.checkpoints.has_executed(run_id, action_hash_clean):
+                        prior_cp = self.checkpoints.get_checkpoint(run_id, action_hash_clean)
                         prior_receipt_id = prior_cp.receipt_id if prior_cp is not None else None
                         replay = ExecutionResult(
                             executed=False,
@@ -266,10 +272,19 @@ class BrainHarness:
                         return outcome
 
                     fresh = self.module.hydrate(ctx)
-                    if fresh.state_hash != hydrated.state_hash or fresh.state_hash != decision.receipt.state_hash:
+                    if (
+                        not isinstance(hydrated.state_hash, str)
+                        or not hydrated.state_hash.strip()
+                        or not isinstance(fresh.state_hash, str)
+                        or not fresh.state_hash.strip()
+                        or not isinstance(decision.receipt.state_hash, str)
+                        or not decision.receipt.state_hash.strip()
+                        or fresh.state_hash != hydrated.state_hash
+                        or fresh.state_hash != decision.receipt.state_hash
+                    ):
                         outcome.status = "STATE_DRIFT"
                         outcome.final_message = (
-                            "Halted before side effect: verified state_hash changed prior to execution."
+                            "Halted before side effect: verified state_hash was missing or changed prior to execution."
                         )
                         return outcome
 

@@ -16,6 +16,7 @@ from typing import Any
 
 from ..core.block_store import BlockObservation, BlockStore, scrub_for_storage
 from ..core.scrub import REDACTED, scrub
+from ..security.secret_scanner import redact_secrets
 from .contracts import PolicyDecision, ProposedAction
 
 _PII_RE = re.compile(
@@ -24,7 +25,7 @@ _PII_RE = re.compile(
 
 
 def _sanitize_lesson(text: str, secrets: Sequence[str], *, limit: int = 180) -> str:
-    cleaned = scrub(text, secrets)
+    cleaned = redact_secrets(scrub(text, secrets))
     cleaned = _PII_RE.sub(REDACTED, cleaned)
     return " ".join(cleaned.split())[:limit]
 
@@ -69,7 +70,7 @@ class FoundryMemoryPort:
             }
 
         scrubbed_text = scrub_for_storage(json.dumps(raw_payload, sort_keys=True, default=str), self._secrets)
-        scrubbed_text = _PII_RE.sub(REDACTED, scrubbed_text)
+        scrubbed_text = _PII_RE.sub(REDACTED, redact_secrets(scrubbed_text))
 
         steering = _sanitize_lesson(decision.steering, self._secrets, limit=500) if decision.steering else None
         receipt_id = decision.receipt.receipt_id if decision.receipt is not None else None

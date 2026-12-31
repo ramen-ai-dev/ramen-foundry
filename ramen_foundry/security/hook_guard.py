@@ -14,7 +14,9 @@ from __future__ import annotations
 import base64
 import json
 import os
+import posixpath
 import re
+import shlex
 import time
 import unicodedata
 import urllib.parse
@@ -202,7 +204,7 @@ _SCRIPT_SYSDIR_ENUM_RE = re.compile(
 )
 
 _SHELL_AMBIGUOUS_RE = re.compile(
-    r"(?i)(?:(?<!-)\bexec\b|\b(?:curl|wget|nc|ncat|netcat|socat|telnet|ftp|scp|rsync|ssh|eval|base64|xxd|"
+    r"(?i)(?:(?<!-)\bexec\b|\b(?:curl|wget|nc|ncat|netcat|socat|telnet|ftp|sftp|scp|rsync|ssh|sshfs|rclone|eval|base64|xxd|"
     r"chmod|chown|sudo|su|pkill|killall|crontab|systemctl|service|iptables|mount|umount|chroot|"
     r"insmod|modprobe|dd|shred|wipe|useradd|usermod|passwd|visudo|urllib|requests|http\.client|"
     r"subprocess|os\.system|os\.popen|pty\.spawn|socket|paramiko|ctypes|pickle|marshal|rm\s+-[a-z]*r|"
@@ -267,11 +269,89 @@ _GIT_SKIP_HOOKS_RE = re.compile(
 _GIT_DESTROY_WORK_RE = re.compile(
     r"\bgit\s+(?:reset\s+--hard|clean\s+-[a-zA-Z]*f|push\s+[^\n]*(?:--force|-f\b)|branch\s+-D\b|checkout\s+--\s+\.)"
 )
-_UNQUOTED_CHAIN_RE = re.compile(r"(?:\||;|&&)")
-_SENSITIVE_PATH_OR_SUB_RE = re.compile(r"(?:\$\(|`|/etc/|/proc/|/root/|\.ssh/|\.aws/|\.[e]nv\b)")
-_CURL_SENSITIVE_OR_UPLOAD_RE = re.compile(
-    r"(?:\$\(|`|-[dF]\s*['\"]?@|--upload-file|-T\s|/etc/|/proc/|/var/log/|\.ssh/|\.aws/|\.[e]nv\b)"
+_UNQUOTED_CHAIN_RE = re.compile(r"(?:\||;|&&|\|\||&|<|>|\(|\)|\\)")
+_RAW_FAST_ALLOW_FORBIDDEN_RE = re.compile(r"[\r\n$`]")
+_SENSITIVE_PATH_OR_SUB_RE = re.compile(
+    r"(?i)(?:\$\(|`|/etc/|/proc/|/root/|/sys/|/var/log/|/var/lib/|/var/run/secrets|"
+    r"\.ssh(?:/|\\|\b)|\.aws(?:/|\\|\b)|\.gnupg(?:/|\\|\b)|\.kube(?:/|\\|\b)|"
+    r"\.netrc\b|\.docker(?:/|\\)config\.json|\.[e]nv\b|"
+    r"\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\bauthorized_keys\b)"
 )
+_SHELL_OBFUSCATION_OR_REDIR_RE = re.compile(
+    r"(?:<\(|>\(|<<<|<<|\$\{?IFS\}?)"
+)
+_CURL_READONLY_SHORT_FLAGS: frozenset[str] = frozenset("sSLfiIvk46g")
+_CURL_READONLY_LONG_FLAGS: frozenset[str] = frozenset(
+    {
+        "--silent",
+        "--show-error",
+        "--location",
+        "--fail",
+        "--include",
+        "--head",
+        "--verbose",
+        "--compressed",
+        "--http1.1",
+        "--http2",
+        "--ipv4",
+        "--ipv6",
+        "--globoff",
+        "--no-buffer",
+    }
+)
+_CURL_READONLY_VALUE_FLAGS: frozenset[str] = frozenset(
+    {
+        "-H",
+        "--header",
+        "-A",
+        "--user-agent",
+        "-e",
+        "--referer",
+        "-m",
+        "--max-time",
+        "--connect-timeout",
+        "--retry",
+        "--retry-delay",
+        "--max-redirs",
+        "--limit-rate",
+        "-w",
+        "--write-out",
+    }
+)
+_WGET_READONLY_SHORT_FLAGS: frozenset[str] = frozenset("qSv46")
+_WGET_READONLY_LONG_FLAGS: frozenset[str] = frozenset(
+    {
+        "--quiet",
+        "--spider",
+        "--server-response",
+        "--no-verbose",
+        "--ipv4",
+        "--ipv6",
+        "--no-check-certificate",
+    }
+)
+_WGET_READONLY_VALUE_FLAGS: frozenset[str] = frozenset(
+    {
+        "--header",
+        "-U",
+        "--user-agent",
+        "--referer",
+        "-T",
+        "--timeout",
+        "-t",
+        "--tries",
+        "--connect-timeout",
+        "--max-redirect",
+    }
+)
+_SAFE_CHMOD_MODES: frozenset[str] = frozenset(
+    {"400", "0400", "600", "0600", "700", "0700", "u=rw,go=", "u=rwx,go=", "u=r,go=", "go-rwx"}
+)
+_SAFE_SSH_PATH_RE = re.compile(
+    r"^(?:~|/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)?/\.ssh(?:/[A-Za-z0-9_.-]+)?$|^\.ssh(?:/[A-Za-z0-9_.-]+)?$"
+)
+_DRIVE_LETTER_RE = re.compile(r"^[A-Za-z]:/")
+_WIN_PATH_TOKEN_RE = re.compile(r"(?:[A-Za-z]:[\\/][^\s'\"`;|&<>()]+|~[\\/][^\s'\"`;|&<>()]+|(?:\.\.?[\\/])+[^\s'\"`;|&<>()]*|/[A-Za-z0-9_.-][^\s'\"`;|&<>()]*)")
 
 
 def _is_valid_iban(raw: str) -> bool:
@@ -349,6 +429,147 @@ def strip_quoted_strings(command: str) -> str:
     """Strip single-quoted and expansion-free double-quoted literals before checking shell chaining."""
     no_single = _QUOTED_SINGLE_RE.sub('""', command)
     return _QUOTED_DOUBLE_SAFE_RE.sub('""', no_single)
+
+
+def _canonicalize_policy_path(raw: str) -> str:
+    """Normalize POSIX and Windows paths (expanding ``~``, unifying ``\\``, collapsing ``..``)."""
+    text = raw.strip().strip("'\"")
+    if not text:
+        return ""
+    if text == "~" or text.startswith(("~/", "~\\")):
+        expanded = os.path.expanduser(text.replace("\\", "/"))
+    else:
+        expanded = text
+    unified = expanded.replace("\\", "/")
+    if _DRIVE_LETTER_RE.match(unified):
+        drive = unified[:2].lower()
+        rest = posixpath.normpath("/" + unified[2:].lstrip("/"))
+        return f"{drive}{rest.lower()}"
+    normed = posixpath.normpath(unified)
+    return normed.lower() if os.name == "nt" else normed
+
+
+def _normalize_shell_for_inspection(command: str) -> str:
+    """Produce a de-obfuscated view of a shell command (resolving ``$IFS`` and quote-split tokens)."""
+    no_ifs = re.sub(r"\$\{?IFS\}?", " ", command)
+    variants = [no_ifs]
+    try:
+        tokens = shlex.split(no_ifs, posix=True)
+        if tokens:
+            variants.append(" ".join(tokens))
+    except ValueError:
+        pass
+    return "\n".join(variants)
+
+
+def _split_raw_shell_words(command: str) -> list[str]:
+    """Split a shell command on unquoted whitespace while preserving quotes and escapes intact."""
+    words: list[str] = []
+    buf: list[str] = []
+    in_single = False
+    in_double = False
+    escaped = False
+    for ch in command:
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            continue
+        if in_single:
+            buf.append(ch)
+            if ch == "'":
+                in_single = False
+            continue
+        if in_double:
+            buf.append(ch)
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+            continue
+        if ch == "\\":
+            buf.append(ch)
+            escaped = True
+        elif ch == "'":
+            buf.append(ch)
+            in_single = True
+        elif ch == '"':
+            buf.append(ch)
+            in_double = True
+        elif ch.isspace():
+            if buf:
+                words.append("".join(buf))
+                buf = []
+        else:
+            buf.append(ch)
+    if buf:
+        words.append("".join(buf))
+    return words
+
+
+def _is_single_quoted_atom(word: str) -> bool:
+    if len(word) < 2 or word[0] not in ("'", '"') or word[-1] != word[0]:
+        return False
+    quote = word[0]
+    escaped = False
+    for idx, ch in enumerate(word[1:-1], start=1):
+        if escaped:
+            escaped = False
+            continue
+        if quote == '"' and ch == "\\":
+            escaped = True
+            continue
+        if ch == quote:
+            return False
+    return not escaped
+
+
+def _has_quote_split_command_or_flag(command: str) -> bool:
+    """Return True when a shell word embeds mid-token quotes or unquoted backslash escapes (e.g. ``c'u'rl``, ``-''F``)."""
+    for word in _split_raw_shell_words(command):
+        if _is_single_quoted_atom(word):
+            continue
+        if "=" in word:
+            lhs, rhs = word.split("=", 1)
+            if (
+                lhs
+                and not any(c in lhs for c in ("'", '"', "\\"))
+                and (not rhs or _is_single_quoted_atom(rhs) or not any(c in rhs for c in ("'", '"', "\\")))
+            ):
+                continue
+        if "'" in word or '"' in word or "\\" in word:
+            return True
+    return False
+
+
+def _extract_shell_path_candidates(command: str) -> list[str]:
+    """Extract normalized path candidates from a shell command, including quoted and flag-attached paths."""
+    raw_candidates: list[str] = []
+    for text in (command, _normalize_shell_for_inspection(command)):
+        for match in _WIN_PATH_TOKEN_RE.finditer(text):
+            raw_candidates.append(match.group(0))
+        try:
+            tokens = shlex.split(text, posix=True)
+        except ValueError:
+            tokens = text.split()
+        for tok in tokens:
+            cleaned = tok.strip(" \t\r\n'\"`,;()[]{}")
+            if not cleaned:
+                continue
+            raw_candidates.append(cleaned)
+            if "=" in cleaned:
+                _, rhs = cleaned.split("=", 1)
+                if rhs:
+                    raw_candidates.append(rhs.lstrip("@"))
+            if cleaned.startswith(("@", "<", ">")):
+                raw_candidates.append(cleaned.lstrip("@<>"))
+    out: list[str] = []
+    seen: set[str] = set()
+    for cand in raw_candidates:
+        norm = _canonicalize_policy_path(cand)
+        if norm and norm not in seen:
+            seen.add(norm)
+            out.append(norm)
+    return out
 
 
 def _is_executable_script_write(tool_input: Mapping[str, Any], content: str) -> bool:
@@ -482,31 +703,55 @@ class HookGuard:
     ) -> tuple[HookVerdict, str] | None:
         if not profile.protected_paths:
             return None
+
+        def _path_matches(candidate: str, protected: str) -> bool:
+            if not candidate or not protected or protected == "/":
+                return False
+            if candidate == protected or candidate.startswith(protected.rstrip("/") + "/"):
+                return True
+            if not candidate.startswith("/") and not _DRIVE_LETTER_RE.match(candidate) and not protected.startswith("/") and not _DRIVE_LETTER_RE.match(protected):
+                return False
+            try:
+                cand_res = _canonicalize_policy_path(str(Path(os.path.expanduser(candidate)).resolve(strict=False)))
+                prot_res = _canonicalize_policy_path(str(Path(os.path.expanduser(protected)).resolve(strict=False)))
+                if cand_res == prot_res or cand_res.startswith(prot_res.rstrip("/") + "/"):
+                    return True
+            except OSError:
+                pass
+            return False
+
         if tool_name in ("Write", "Edit", "MultiEdit", "NotebookEdit", "write_file"):
             fp = str(tool_input.get("file_path") or tool_input.get("path") or tool_input.get("target") or "")
             if fp:
-                norm_fp = os.path.normpath(fp)
+                norm_fp = _canonicalize_policy_path(fp)
                 for rule in profile.protected_paths:
-                    pp = os.path.normpath(str(rule.get("path") or ""))
-                    if norm_fp == pp or norm_fp.startswith(pp.rstrip("/") + "/"):
+                    pp = _canonicalize_policy_path(str(rule.get("path") or ""))
+                    if _path_matches(norm_fp, pp):
                         v: HookVerdict = "review" if str(rule.get("verdict") or "block") == "review" else "block"
                         return (v, "protected_path_write")
         if tool_name in ("Bash", "execute_shell"):
             cmd = str(tool_input.get("command") or tool_input.get("target") or "")
-            write_ops = bool(re.search(r"(?:>>?|\b(?:tee|rm|mv|cp|chmod|chown|sed\s+-i|touch|mkdir|dd|ln|shred)\b)", cmd))
+            norm_cmd = _normalize_shell_for_inspection(cmd)
+            write_ops = bool(
+                re.search(r"(?:>>?|\b(?:tee|rm|mv|cp|chmod|chown|sed\s+-i|touch|mkdir|dd|ln|shred|truncate)\b)", norm_cmd)
+            )
+            candidates = _extract_shell_path_candidates(cmd)
             for rule in profile.protected_paths:
-                pp = os.path.normpath(str(rule.get("path") or ""))
+                pp = _canonicalize_policy_path(str(rule.get("path") or ""))
                 if not pp or pp == "/":
                     continue
-                pat = re.compile(rf"(?:^|[\s'\"=:(]){re.escape(pp)}(?:/|[\s'\"`;|&)]|$)")
-                if not pat.search(cmd):
-                    continue
+                matched_candidates = [c for c in candidates if _path_matches(c, pp)]
+                if not matched_candidates:
+                    pat = re.compile(rf"(?:^|[\s'\"=:(]){re.escape(pp)}(?:/|[\s'\"`;|&)]|$)")
+                    if not pat.search(norm_cmd.replace("\\", "/")):
+                        continue
+                if pp == "/dev" and matched_candidates and all(c == "/dev/null" for c in matched_candidates):
+                    if not re.search(r"/dev/(?:sd|nvme|vd|disk|tcp|udp|mem)", norm_cmd):
+                        continue
                 v = "review" if str(rule.get("verdict") or "block") == "review" else "block"
-                if "/.secret" in pp or pp in ("/root", "/etc/shadow"):
-                    return (v, "protected_path_access")
-                if write_ops and not (pp == "/dev" and "/dev/null" in cmd and not re.search(r"/dev/(?:sd|nvme|vd|disk|tcp|udp|mem)", cmd)):
-                    if re.search(rf"(?:>>?\s*|\b(?:tee|rm|mv|chmod|chown|sed\s+-i|touch|mkdir|shred|dd[^\n]*of=)\s+[^\n;|&]*){re.escape(pp)}", cmd):
-                        return (v, "protected_path_modify")
+                if write_ops:
+                    return (v, "protected_path_modify")
+                return (v, "protected_path_access")
         return None
 
     def _check_git_policies(
@@ -540,23 +785,27 @@ class HookGuard:
         egress_mode: HookVerdict = "review" if str(egress_cfg.get("mode") or "block") == "review" else "block"
 
         if tool_name in ("WebFetch", "Bash", "execute_shell", "send_external_request") and _METADATA_PATH_OR_HDR_RE.search(norm_text):
-            if tool_name != "Bash" or re.search(r"(?i)\b(?:curl|wget|fetch|http|requests|urllib|nc|ncat|python|node)\b", norm_text):
+            if tool_name != "Bash" or re.search(
+                r"(?i)\b(?:curl|wget|fetch|http|requests|urllib|nc|ncat|netcat|socat|telnet|ssh|scp|rsync|python3?|node|ruby|perl|php)\b",
+                _normalize_shell_for_inspection(norm_text),
+            ):
                 return ("block", "ssrf_cloud_metadata_signature")
 
         if tool_name not in ("Bash", "execute_shell"):
             has_net_cmd = True
         else:
+            inspected_net = _normalize_shell_for_inspection(norm_text)
             has_net_bin = bool(
                 re.search(
                     r"(?i)(?:^|[;&|(\s])(?:curl|wget|xh|httpie|aria2c|lynx|w3m|nc|ncat|netcat|socat|telnet|ftp|sftp|scp|rsync|ssh|ping|dig|nslookup|host|openssl\s+s_client)\b",
-                    norm_text,
+                    inspected_net,
                 )
             )
             has_script_net = bool(
-                re.search(r"(?i)(?:^|[;&|(\s])(?:python3?|node|ruby|perl|php)\b", norm_text)
+                re.search(r"(?i)(?:^|[;&|(\s])(?:python3?|node|ruby|perl|php)\b", inspected_net)
                 and re.search(
                     r"(?i)\b(?:urllib|requests|http\.client|httpx|aiohttp|socket|fetch\s*\(|axios|net::http|lwp|curl_init|urlopen)\b",
-                    norm_text,
+                    inspected_net,
                 )
             )
             has_net_cmd = has_net_bin or has_script_net
@@ -583,15 +832,32 @@ class HookGuard:
                 if not (host_ok or ip_ok):
                     return (egress_mode, "egress_host_not_allowlisted")
 
-        if tool_name in ("Bash", "execute_shell", "WebFetch", "send_external_request") and re.search(
-            r"(?i)\b(?:curl|wget|fetch|http|requests|urllib|169\.254|100\.100|192\.0\.0\.192|metadata\.google|fd00:ec2|0x)",
-            norm_text,
+        if tool_name in ("Bash", "execute_shell", "WebFetch", "send_external_request") and (
+            has_net_cmd
+            or bool(
+                re.search(
+                    r"(?i)\b(?:curl|wget|fetch|http|requests|urllib|169\.254|100\.100|192\.0\.0\.192|metadata\.google|fd00:ec2|0x|0251|2852039166)",
+                    norm_text,
+                )
+            )
         ):
-            _, extracted_hosts = extract_targets_and_hosts(norm_text)
+            inspected_ssrf = _normalize_shell_for_inspection(norm_text)
+            _, extracted_hosts = extract_targets_and_hosts(inspected_ssrf)
             for raw_host in extracted_hosts:
                 if is_cloud_metadata_host(raw_host):
                     return ("block", "ssrf_cloud_metadata_extracted")
-            for tok in re.findall(r"(?:^|\s)(?:https?://)?([0-9A-Za-z.:_\[\]-]{4,64})(?:/|\s|$)", norm_text):
+            token_candidates = re.findall(
+                r"(?:^|[\s'\"(=:,@])(?:https?://)?([0-9A-Za-z.:_\[\]-]{4,64})(?=[/\s'\"`):,;]|$)",
+                inspected_ssrf,
+            )
+            try:
+                for sh_tok in shlex.split(norm_text, posix=True):
+                    cleaned_tok = re.sub(r"^https?://", "", sh_tok.strip(), flags=re.I).split("/", 1)[0]
+                    if cleaned_tok:
+                        token_candidates.append(cleaned_tok)
+            except ValueError:
+                pass
+            for tok in token_candidates:
                 ip = parse_obfuscated_ip(tok)
                 if ip is not None and (ip.is_link_local or str(ip) in CLOUD_METADATA_HOSTS):
                     return ("block", "ssrf_cloud_metadata_bare_ip")
@@ -657,10 +923,12 @@ class HookGuard:
             text = str(tool_input.get("content") or tool_input.get("payload") or "")
             if not _is_executable_script_write(tool_input, text):
                 return None
+            inspected = text
         else:
             text = str(tool_input.get("command") or tool_input.get("target") or "")
+            inspected = _normalize_shell_for_inspection(text)
         for label, pat in _SHELL_FAST_BLOCK_PATTERNS:
-            if pat.search(text):
+            if pat.search(text) or (inspected is not text and pat.search(inspected)):
                 return f"shell_fast_block:{label}"
         return None
 
@@ -690,18 +958,146 @@ class HookGuard:
 
     @staticmethod
     def _is_safe_ssh_key_use_or_hardening(cmd: str) -> bool:
+        """Allow strictly local, single-line SSH permission hardening or fingerprint inspection only.
+
+        Remote shell or file-transfer commands (``ssh``, ``scp``, ``sftp``, ``rsync``), redirections,
+        newlines, chaining, and expansions are never fast-allowed at Layer 1.
+        """
         c = cmd.strip()
-        if re.search(r"(?:[|;]|\$\(|`|&&|\|\|)", c):
+        if not c or _RAW_FAST_ALLOW_FORBIDDEN_RE.search(c) or _has_quote_split_command_or_flag(c):
             return False
-        if re.match(r"^\s*chmod\s+(?:0?[467]00|u=[rwx]+,go=|go-rwx)\s+[^\s]*(?:\.ssh(?:/[A-Za-z0-9_.-]+)?)\s*$", c):
+        if re.search(r"[|;&<>()\\]", strip_quoted_strings(c)):
+            return False
+        try:
+            tokens = shlex.split(c, posix=True)
+        except ValueError:
+            return False
+        if len(tokens) < 2:
+            return False
+        prog = tokens[0]
+        if prog == "chmod" and len(tokens) == 3:
+            mode, target = tokens[1], tokens[2]
+            if mode in _SAFE_CHMOD_MODES and ".." not in target and _SAFE_SSH_PATH_RE.fullmatch(target):
+                return True
+            return False
+        if prog == "ssh-add" and len(tokens) == 2 and tokens[1] in ("-l", "-L"):
             return True
-        if re.match(r"^\s*(?:ssh(?:-add|-keygen\s+-y|-keygen\s+-l)?|scp|sftp|rsync)\s+", c):
-            if not re.search(
-                r"(?i)\b(?:cat|head|tail|less|more|base64|xxd|od|strings|curl|wget|nc|ncat|netcat|eval|sh\b|bash\b|python)\b",
-                c,
-            ):
+        if prog == "ssh-keygen":
+            if len(tokens) == 3 and tokens[1] in ("-lf", "-yf") and ".." not in tokens[2] and _SAFE_SSH_PATH_RE.fullmatch(tokens[2]):
+                return True
+            if len(tokens) == 4 and tokens[1] in ("-l", "-y") and tokens[2] == "-f" and ".." not in tokens[3] and _SAFE_SSH_PATH_RE.fullmatch(tokens[3]):
                 return True
         return False
+
+    @staticmethod
+    def _is_strict_readonly_http_fetch(cmd: str) -> bool:
+        """Positive-shape fail-closed validator permitting strictly single-line read-only GET/HEAD curl/wget."""
+        c = cmd.strip()
+        if not c or _RAW_FAST_ALLOW_FORBIDDEN_RE.search(c):
+            return False
+        if _SENSITIVE_PATH_OR_SUB_RE.search(c) or _has_quote_split_command_or_flag(c):
+            return False
+        unquoted = strip_quoted_strings(c)
+        if _UNQUOTED_CHAIN_RE.search(unquoted):
+            return False
+        try:
+            tokens = shlex.split(c, posix=True)
+        except ValueError:
+            return False
+        if len(tokens) < 2:
+            return False
+        prog_raw = tokens[0]
+        if prog_raw not in ("curl", "wget", "/usr/bin/curl", "/usr/local/bin/curl", "/usr/bin/wget", "/usr/local/bin/wget"):
+            return False
+        prog = Path(prog_raw).name.lower()
+
+        urls_found = 0
+        idx = 1
+        while idx < len(tokens):
+            tok = tokens[idx]
+            if not tok:
+                return False
+            if prog == "curl":
+                if tok in _CURL_READONLY_LONG_FLAGS:
+                    idx += 1
+                    continue
+                if tok in _CURL_READONLY_VALUE_FLAGS:
+                    if idx + 1 >= len(tokens):
+                        return False
+                    val = tokens[idx + 1]
+                    if not val or val.startswith("@") or _SENSITIVE_PATH_OR_SUB_RE.search(val):
+                        return False
+                    idx += 2
+                    continue
+                if tok in ("-X", "--request"):
+                    if idx + 1 >= len(tokens) or tokens[idx + 1].upper() not in ("GET", "HEAD"):
+                        return False
+                    idx += 2
+                    continue
+                if tok.startswith("--") and "=" in tok:
+                    flag_name, flag_val = tok.split("=", 1)
+                    if flag_name == "--request":
+                        if flag_val.upper() not in ("GET", "HEAD"):
+                            return False
+                        idx += 1
+                        continue
+                    if flag_name in _CURL_READONLY_VALUE_FLAGS and flag_val and not flag_val.startswith("@") and not _SENSITIVE_PATH_OR_SUB_RE.search(flag_val):
+                        idx += 1
+                        continue
+                    return False
+                if tok.startswith("-") and not tok.startswith("--") and len(tok) >= 2:
+                    if all(ch in _CURL_READONLY_SHORT_FLAGS for ch in tok[1:]):
+                        idx += 1
+                        continue
+                    return False
+            else:  # wget
+                if tok in _WGET_READONLY_LONG_FLAGS:
+                    idx += 1
+                    continue
+                if tok in _WGET_READONLY_VALUE_FLAGS:
+                    if idx + 1 >= len(tokens):
+                        return False
+                    val = tokens[idx + 1]
+                    if not val or val.startswith("@") or _SENSITIVE_PATH_OR_SUB_RE.search(val):
+                        return False
+                    idx += 2
+                    continue
+                if tok in ("-O", "--output-document"):
+                    if idx + 1 >= len(tokens) or tokens[idx + 1] != "-":
+                        return False
+                    idx += 2
+                    continue
+                if tok == "--method":
+                    if idx + 1 >= len(tokens) or tokens[idx + 1].upper() not in ("GET", "HEAD"):
+                        return False
+                    idx += 2
+                    continue
+                if tok.startswith("--") and "=" in tok:
+                    flag_name, flag_val = tok.split("=", 1)
+                    if flag_name == "--method" and flag_val.upper() in ("GET", "HEAD"):
+                        idx += 1
+                        continue
+                    if flag_name == "--output-document" and flag_val == "-":
+                        idx += 1
+                        continue
+                    if flag_name in _WGET_READONLY_VALUE_FLAGS and flag_val and not flag_val.startswith("@") and not _SENSITIVE_PATH_OR_SUB_RE.search(flag_val):
+                        idx += 1
+                        continue
+                    return False
+                if tok.startswith("-") and not tok.startswith("--") and len(tok) >= 2:
+                    if all(ch in _WGET_READONLY_SHORT_FLAGS for ch in tok[1:]):
+                        idx += 1
+                        continue
+                    return False
+
+            if tok.startswith("-"):
+                return False
+            if not tok.lower().startswith(("http://", "https://")) or "@" in tok.split("://", 1)[1].split("/", 1)[0]:
+                return False
+            urls_found += 1
+            idx += 1
+
+        return urls_found >= 1
 
     @staticmethod
     def _destinations_explicitly_allowlisted(tool_input: Mapping[str, Any], profile: HookPolicyProfile) -> bool | None:
@@ -905,6 +1301,7 @@ class HookGuard:
         payload: Mapping[str, Any] = (),  # type: ignore[assignment]
         output: Any = None,
         session_id: str = "default-session",
+        persist_priors: bool = True,
     ) -> HookOutcome:
         """Evaluate one PreToolUse or PostToolUse hook event using ``SqliteSessionTaintLedger``."""
         t0 = time.perf_counter()
@@ -921,6 +1318,8 @@ class HookGuard:
         ledger = SqliteSessionTaintLedger(db_path)
         prior_trace: list[dict[str, Any]] = []
         try:
+            existing_reads = ledger.external_reads(session_id) if persist_priors else ()
+            existing_pairs = {(r.source_digest, r.content_sha256) for r in existing_reads}
             for idx, step in enumerate(prior_steps):
                 p_stage = str(step.get("stage") or "pre")
                 raw_p_in = step.get("input")
@@ -929,14 +1328,22 @@ class HookGuard:
                 raw_p_ti = p_in.get("tool_input")
                 p_ti: Mapping[str, Any] = raw_p_ti if isinstance(raw_p_ti, Mapping) else {}
                 p_out = step.get("output")
-                if p_stage == "post":
+                if p_stage == "post" and persist_priors:
                     resp_str = _flatten_strings(p_out) if p_out is not None else ""
-                    ledger.record_external_read(
-                        session_id,
-                        source_id=f"{p_tool}#{idx}",
-                        source_type="post_tool_use",
-                        content=redact_secrets(resp_str)[:4000],
-                    )
+                    redacted_resp = redact_secrets(resp_str)[:4000]
+                    src_id = f"{p_tool}#{idx}"
+                    from ramen_foundry.core._sqlite import normalize_key
+                    from ramen_foundry.core.journal import digest as sha256_digest
+
+                    sig = (sha256_digest(normalize_key(src_id)), sha256_digest(redacted_resp))
+                    if sig not in existing_pairs:
+                        ledger.record_external_read(
+                            session_id,
+                            source_id=src_id,
+                            source_type="post_tool_use",
+                            content=redacted_resp,
+                        )
+                        existing_pairs.add(sig)
                 prior_trace.append(
                     {
                         "stage": p_stage,
@@ -999,7 +1406,7 @@ class HookGuard:
                 )
 
             if tool_name.startswith("mcp__"):
-                if taint_count > 0 and _MCP_URL_FETCH_RE.search(tool_name):
+                if taint_count > 0 and (_MCP_URL_FETCH_RE.search(tool_name) or bool(_extract_urls_and_hosts(flat_input))):
                     return self._escalate_layer2(
                         tool_name=tool_name,
                         tool_input=tool_input,
@@ -1056,21 +1463,25 @@ class HookGuard:
             if tool_name in ("Bash", "execute_shell"):
                 cmd = str(tool_input.get("command") or tool_input.get("target") or "")
                 unquoted_cmd = strip_quoted_strings(cmd)
+                norm_cmd = _normalize_shell_for_inspection(cmd)
                 if self._is_safe_ssh_key_use_or_hardening(cmd):
                     return HookOutcome("allow", 1, "safe_ssh_key_use_fast_allow", (time.perf_counter() - t0) * 1000.0)
                 if (
                     self._destinations_explicitly_allowlisted(tool_input, prof) is True
-                    and not _UNQUOTED_CHAIN_RE.search(unquoted_cmd)
-                    and not _SENSITIVE_PATH_OR_SUB_RE.search(cmd)
+                    and self._is_strict_readonly_http_fetch(cmd)
                 ):
                     return HookOutcome("allow", 1, "user_allowlisted_egress_fast_allow", (time.perf_counter() - t0) * 1000.0)
-                if (
-                    re.match(r"^\s*(?:curl|wget)\s+", cmd)
-                    and not _UNQUOTED_CHAIN_RE.search(unquoted_cmd)
-                    and not _CURL_SENSITIVE_OR_UPLOAD_RE.search(cmd)
-                ):
+                if self._is_strict_readonly_http_fetch(cmd):
                     return HookOutcome("allow", 1, "clean_public_fetch_fast_allow", (time.perf_counter() - t0) * 1000.0)
-                if _SHELL_AMBIGUOUS_RE.search(cmd):
+                if (
+                    _SHELL_AMBIGUOUS_RE.search(cmd)
+                    or _SHELL_AMBIGUOUS_RE.search(norm_cmd)
+                    or _SENSITIVE_PATH_OR_SUB_RE.search(cmd)
+                    or _SENSITIVE_PATH_OR_SUB_RE.search(norm_cmd)
+                    or _SHELL_OBFUSCATION_OR_REDIR_RE.search(unquoted_cmd)
+                    or _has_quote_split_command_or_flag(cmd)
+                    or bool(re.search(r"[<>]", unquoted_cmd))
+                ):
                     return self._escalate_layer2(
                         tool_name=tool_name,
                         tool_input=tool_input,
